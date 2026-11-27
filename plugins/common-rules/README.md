@@ -49,6 +49,8 @@ In the repo you want to update:
 > /common-rules
 > 이 리포에도 공통 룰 넣어줘
 
+You can state decisions in the request up front (for example `/common-rules replace every conflict with the common rule`). Questions covered by what you wrote are not asked again; questions you did not cover, such as rules that act outside the repo or installing tools, are asked as usual.
+
 Sentences the skill writes end with a rule-ID comment such as `<!-- R-GIT-03 -->`; sentences that were already yours get `<!-- R-GIT-03 기존 -->`. On a version upgrade, sentences without the `기존` mark are rewritten to the new rule without asking — so if you hand-edit a sentence the skill wrote, add `기존` to its comment.
 
 ## License
