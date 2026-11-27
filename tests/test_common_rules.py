@@ -305,6 +305,16 @@ def test_skill_covers_rules_that_need_state_outside_docs():
     assert ".claude/settings.json" in skill
 
 
+def test_review_subagent_model_is_pinned_in_one_place():
+    """서브에이전트는 모델을 지정하지 않으면 오케스트레이터 세션 모델을 물려받는다(v21). 값은 R-ROLE-04 한 곳에만 둔다."""
+    role04 = RULE_SENTENCES["R-ROLE-04"]
+    assert "서브에이전트" in role04 and "`opus`" in role04
+    for rid in ("R-SPEC-08", "R-DOC-11"):
+        text = RULE_SENTENCES[rid]
+        assert "세션 기본 모델" not in text, f"{rid}가 검토 모델을 세션 모델에 맡긴다"
+        assert "R-ROLE-04의 서브에이전트 설정" in text, f"{rid}가 R-ROLE-04의 설정을 가리키지 않는다"
+
+
 # ---- 카탈로그와 다른 문서의 정합성 ----
 
 
