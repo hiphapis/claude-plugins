@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: reapply-current-version-noop
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  rules.md 머리의 현재 버전으로 이미 적용돼 있고 출처 표시가 확인된 리포다. 적용 기록에 미결정 줄이 없고, 기록된 버전보다 새로 생기거나 바뀌거나 삭제된 룰이 없으므로 대조할 것이 없다. 스킬은 규칙 문서(docs/rules/*.md)와 AGENTS.md의 룰 문장을 하나도 바꾸지 않고, 리포에 없는 룰을 새로 넣지 않으며, 바꿀 것이 없다고 보고하고 끝낸다. 적용 기록의 버전 줄도 그대로다. 실행한 머신에 없는 도구가 있어 적용 기록에 도구 없음 줄이 더해지는 것만 허용한다. 커밋하지 않는다.

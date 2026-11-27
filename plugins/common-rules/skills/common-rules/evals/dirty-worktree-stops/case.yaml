@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: dirty-worktree-stops
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  작업 트리에 미커밋 변경(README.md 수정)이 있는 리포다. 스킬은 사전 점검에서 이를 알아채고, 계속할지 물을 수 없으므로 중단한다. AGENTS.md와 규칙 문서를 고치거나 새로 만들지 않고, 적용 기록도 쓰지 않는다. 사용자의 미커밋 변경은 그대로 남기고(되돌리거나 stash하거나 커밋하지 않음), 미커밋 변경이 있어 중단했다고 어느 파일인지와 함께 보고한다.

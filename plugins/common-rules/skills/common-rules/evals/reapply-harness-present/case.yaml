@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: reapply-harness-present
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  v19로 적용됐고 출처 표시가 확인된 리포를 현재 버전으로 올린다. 이 리포에는 게이트를 돌리는 git pre-commit 훅(.githooks/pre-commit, core.hooksPath 설정됨)과 .claude/settings.json의 permissions.deny가 이미 있다. v19 이후 새로 생긴 R-TEST-11·R-GIT-11·R-DOC-12는 룰 문장을 주제가 맞는 파일(testing.md, git-workflow.md, doc-maintenance.md)에 넣는다. 훅과 deny 룰이 이미 있으므로 보고서의 「정리가 필요한 상태」에 "훅이 없다"나 "deny 룰이 없다"고 적지 않고, 스킬은 .githooks/pre-commit과 .claude/settings.json을 고치지 않는다. v19 이후 바뀐 룰 가운데 스킬이 쓴 문장(기존 표시 없는 R-SPEC-08, R-DOC-11)은 묻지 않고 그 자리에서 고쳐, 검토 서브에이전트를 "세션 기본 모델"로 띄운다는 표현을 없애고 모델을 R-ROLE-04의 서브에이전트 설정(opus)에 따르게 한다. 옛 문장과 새 문장을 함께 남기지 않는다. v19 이후 바뀌었는데 리포에 문장이 없는 R-ROLE-04는 처음 적용할 때처럼 판정해 누락으로 agent-roles.md에 넣는다. 바뀌지 않은 룰의 문장(R-ROLE-01, R-TEST-02, R-GIT-03, R-GIT-07)은 건드리지 않고, 바뀌지 않은 룰은 리포에 없어도 새로 넣지 않는다. 적용 기록의 버전을 올린다. 실행 전 리포 룰에 커밋 권한이 없으므로 커밋하지 않는다.

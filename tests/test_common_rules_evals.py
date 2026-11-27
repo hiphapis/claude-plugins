@@ -19,6 +19,14 @@ EVALS = PLUGINS_DIR / "common-rules" / "skills" / "common-rules" / "evals"
 # .omc/ 같은 도구 작업 폴더(gitignore 대상)는 케이스가 아니다
 CASES = sorted(p for p in EVALS.iterdir() if p.is_dir() and not p.name.startswith("."))
 
+# claude plugin eval(2.1.332)의 케이스 스키마가 받는 grader 타입. `code` 타입은 없다.
+GRADER_TYPES = {"regex", "tool_order", "tool_used", "file_exists", "llm", "baseline"}
+
+# scaffold가 일부러 만드는 상태. 스킬의 사전 점검(미커밋 변경이면 중단)과
+# 출처 표시 확인(공통 룰을 적용한 커밋의 diff를 봄)은 이런 리포가 있어야 검사할 수 있다.
+DIRTY_AFTER_SCAFFOLD = {"dirty-worktree-stops": {"README.md"}}  # 케이스 → 미커밋 변경이 있어야 하는 파일
+COMMITS_AFTER_SCAFFOLD = {"reapply-pre-v15-provenance": 2}  # 케이스 → 커밋 수(기본 1)
+
 
 def _case_field(case_dir, key):
     m = re.search(rf"^\s*{key}:\s*(.+)$", read(case_dir / "case.yaml"), re.M)
@@ -61,7 +69,7 @@ def test_graders(case):
     assert graders, "grader가 하나도 없다"
     for g in graders:
         meta, body = split_frontmatter(read(g))
-        assert meta.get("type") in {"llm", "code"}, f"{g.name}: type이 없거나 알 수 없다"
+        assert meta.get("type") in GRADER_TYPES, f"{g.name}: type이 없거나 알 수 없다"
         assert float(meta.get("weight", "0")) > 0, f"{g.name}: weight가 0 이하다"
         assert body.strip(), f"{g.name}: 채점 기준 본문이 비어 있다"
 
@@ -74,13 +82,50 @@ def test_scaffold_builds_clean_repo(case, tmp_path):
     env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
     subprocess.run(["bash", str(script)], cwd=tmp_path, env=env, check=True, capture_output=True)
 
-    for f in _input_files(case):
-        assert (tmp_path / f).read_bytes() == (case / "files" / f).read_bytes(), f"{f}가 그대로 복사되지 않았다"
-
     git = lambda *a: subprocess.run(  # noqa: E731
-        ["git", *a], cwd=tmp_path, env=env, check=True, capture_output=True, text=True
+        ["git", *a], cwd=tmp_path, env=env, check=True, capture_output=True
     ).stdout
-    assert git("status", "--porcelain") == "", "scaffold 뒤 작업 트리가 깨끗하지 않다"
-    assert len(git("log", "--oneline").splitlines()) == 1, "초기 커밋이 하나여야 한다"
-    tracked = set(git("ls-files").split())
+
+    # 입력 파일은 HEAD에 files/ 그대로 커밋돼 있어야 한다(작업 트리가 아니라 커밋된 내용으로 비교)
+    for f in _input_files(case):
+        assert git("show", f"HEAD:{f}") == (case / "files" / f).read_bytes(), f"{f}가 그대로 커밋되지 않았다"
+
+    dirty = {line[3:] for line in git("status", "--porcelain").decode().splitlines()}
+    expected_dirty = DIRTY_AFTER_SCAFFOLD.get(case.name, set())
+    assert dirty == expected_dirty, f"scaffold 뒤 미커밋 변경이 기대와 다르다: {dirty} != {expected_dirty}"
+
+    commits = len(git("log", "--oneline").decode().splitlines())
+    expected_commits = COMMITS_AFTER_SCAFFOLD.get(case.name, 1)
+    assert commits == expected_commits, f"커밋 수가 {expected_commits}이어야 한다: {commits}"
+    tracked = set(git("ls-files").decode().split())
     assert set(_input_files(case)) <= tracked, "입력 파일이 커밋되지 않았다"
+
+
+def test_special_scaffold_cases_exist():
+    """위 예외 표가 지워진 케이스를 가리키지 않게 한다."""
+    names = {c.name for c in CASES}
+    assert set(DIRTY_AFTER_SCAFFOLD) | set(COMMITS_AFTER_SCAFFOLD) <= names
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git이 없다")
+def test_provenance_case_history_separates_user_and_skill_sentences(tmp_path):
+    """출처 표시 케이스는 '공통 룰을 적용한 커밋'의 diff로 사용자 문장과 스킬 문장이 갈려야 성립한다."""
+    case = EVALS / "reapply-pre-v15-provenance"
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["bash", str(case / "place-files.sh")], cwd=tmp_path, env=env, check=True, capture_output=True)
+    diff = subprocess.run(
+        ["git", "show", "HEAD", "--", "docs/rules/workflow.md"],
+        cwd=tmp_path, env=env, check=True, capture_output=True, text=True,
+    ).stdout
+    removed = [l[1:] for l in diff.splitlines() if l.startswith("-") and not l.startswith("---")]
+    added = [l[1:] for l in diff.splitlines() if l.startswith("+") and not l.startswith("+++")]
+    # 사용자 문장: 적용 커밋에서 주석만 붙었다(- 줄에도 있다)
+    for rid, phrase in (("R-ORCA-11", "main을 병합한 직후"), ("R-GIT-03", "`git add .`는 쓰지 않는다")):
+        assert any(phrase in l for l in removed), f"{rid} 사용자 문장이 적용 전 커밋에 없다"
+        assert any(phrase in l and f"<!-- {rid} -->" in l for l in added)
+    # 스킬 문장: 적용 커밋에서 새로 들어왔다(+ 줄에만 있다)
+    for rid in ("R-ORCA-01", "R-TEST-01"):
+        assert any(f"<!-- {rid} -->" in l for l in added)
+        assert not any(rid in l for l in removed)
+    record = (case / "files" / "AGENTS.md").read_text(encoding="utf-8")
+    assert "common-rules v14" in record and "출처 표시" not in record, "v15 이전 적용 기록이어야 한다"

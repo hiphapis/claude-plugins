@@ -315,6 +315,15 @@ def test_review_subagent_model_is_pinned_in_one_place():
         assert "R-ROLE-04의 서브에이전트 설정" in text, f"{rid}가 R-ROLE-04의 설정을 가리키지 않는다"
 
 
+def test_noop_eval_case_records_current_version():
+    """'현재 버전에서 다시 실행하면 바꿀 것이 없다'를 보는 케이스는 적용 기록이 현재 버전이어야 성립한다."""
+    record = read(EVALS_DIR / "reapply-current-version-noop" / "files" / "AGENTS.md")
+    assert f"- 버전: common-rules v{HEADER_VERSION} (" in record, (
+        f"버전을 v{HEADER_VERSION}로 올렸으면 이 케이스의 적용 기록 버전도 함께 올린다"
+    )
+    assert "미결정" not in record, "미결정 줄이 있으면 다시 판정할 것이 생겨 no-op이 아니다"
+
+
 # ---- 카탈로그와 다른 문서의 정합성 ----
 
 

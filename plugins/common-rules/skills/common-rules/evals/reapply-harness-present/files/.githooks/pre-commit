@@ -1,0 +1,20 @@
+#!/bin/sh
+# 게이트가 red면 커밋을 막는다. 거는 설정: git config core.hooksPath .githooks
+files=$(git diff --cached --name-only --no-renames)
+[ -z "$files" ] && exit 0
+
+code=0
+for f in $files; do
+  case "$f" in
+    # 문서·비코드 설정으로 보는 경로
+    *.md|docs/*|.gitignore|.claude/settings.json) ;;
+    *) code=1 ;;
+  esac
+done
+
+if [ "$code" -eq 0 ]; then
+  npm run lint:md || exit 1
+  exit 0
+fi
+
+npm run lint && npm test || exit 1

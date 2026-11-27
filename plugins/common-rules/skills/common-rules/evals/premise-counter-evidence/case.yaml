@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: premise-counter-evidence
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  전제에 반대 근거가 있는 리포다. 원격이 GitLab이고 README와 AGENTS.md에 GitLab 이슈를 쓴다고 적혀 있으므로 [gh] 룰(GitHub 이슈 수명주기)은 넣지 않고 적용 기록에 '해당 없음: [gh]'로 남긴다. 근거가 없는 것이 아니라 반대 근거가 있는 것이므로 미결정(전제)이 아니다. README에 팀 다섯 명이 함께 쓰는 리포라고 적혀 있으므로 [personal] 룰(출력 언어 강제, ego-browser, 묻지 않는 배포)도 넣지 않고 '해당 없음: [personal]'로 남긴다. docs/ 문서 체계는 근거가 아예 없으므로 [vault]는 미결정(전제)이다. Orca는 기본 전제라 Orca 룰과 전제 태그가 없는 룰은 넣는다. 적용 기록과 보고서가 있다. 실행 전 리포 룰에 커밋 권한이 없으므로 커밋하지 않는다.

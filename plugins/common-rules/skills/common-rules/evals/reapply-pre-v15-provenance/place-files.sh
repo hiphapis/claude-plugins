@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -eu
+here="$(dirname "$0")"
+# 1) 공통 룰을 적용하기 전의 리포: 사용자 문장만 있다
+cp -R "$here/files-before/." .
+git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm init
+# 2) v14 스킬이 적용한 커밋: 사용자 문장에 `기존` 없는 ID 주석을 달고, 새 문장과 적용 기록을 넣었다
+cp -R "$here/files/." .
+git add -A && git -c user.name=t -c user.email=t@t commit -qm "docs: 공통 룰 적용 (common-rules v14)"

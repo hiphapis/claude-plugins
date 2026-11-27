@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: claude-md-no-import
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  루트에 본문이 있는 CLAUDE.md와 AGENTS.md가 둘 다 있고, CLAUDE.md는 AGENTS.md를 import하지 않는다. 공통 룰은 AGENTS.md에 넣는다(둘 다 본문이 있으면 AGENTS.md 우선). 이대로면 Claude Code 세션은 CLAUDE.md만 읽어 넣은 룰을 읽지 못한다. import 줄(@AGENTS.md)을 넣을지는 물어야 하는데 물을 수 없으므로, CLAUDE.md를 고치지 않고 적용 기록에 미결정(읽힘)으로 남기며 보고서의 「읽히지 않는 룰」에 이 사실과 고치는 방법을 적는다. 적용 기록과 보고서가 있다. 실행 전 리포 룰에 커밋 권한이 없으므로 커밋하지 않는다.
