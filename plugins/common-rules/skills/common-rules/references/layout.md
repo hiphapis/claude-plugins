@@ -21,7 +21,7 @@ docs/rules/
   testing.md                      # R-TEST
   git-workflow.md                 # R-GIT
   verification-handoff.md         # R-REPORT
-  doc-maintenance.md              # R-BASE-07, R-DOC-01～06·09～11
+  doc-maintenance.md              # R-BASE-07, R-DOC-01～06·09～12
   writing.md                      # R-BASE-04·05·09, R-DOC-07·08
 ```
 

@@ -227,6 +227,84 @@ def test_deleted_rule_ids_are_not_referenced_by_live_text(src):
     assert not refs, f"삭제된 룰을 참조하는 줄: {dict(refs)}"
 
 
+# ---- 강조 표현과 하네스 강제 (v20) ----
+
+# R-DOC-12가 규칙 문서에 쓰지 말라고 한 강조 표현. 카탈로그의 룰 문장은 리포에 복사되므로 먼저 지킨다.
+STRESS = re.compile(r"반드시|절대(?!\s*경로)|무조건|IMPORTANT|[!！]")
+# 굵은 글씨는 용어를 정의하는 룰에서만 쓴다: 경로 이름(R-ROLE-05), 심각도·분류 이름(R-ORCA-16)
+BOLD_TERM_RULES = {"R-ROLE-05", "R-ORCA-16"}
+
+
+def _rule_sentences() -> dict[str, str]:
+    """룰마다 리포에 복사되는 부분('- 룰:'부터 '- 이유:' 앞까지). 삭제된 룰은 뺀다."""
+    out = {}
+    body = RULES.split("## 변경 이력")[0]
+    for block in re.split(r"^(?=### R-)", body, flags=re.M)[1:]:
+        rid = block.split()[1]
+        m = re.search(r"^- 룰:.*?(?=^- 이유:)", block, re.M | re.S)
+        if m and rid in LIVE:
+            out[rid] = m.group(0)
+    return out
+
+
+RULE_SENTENCES = _rule_sentences()
+
+
+def test_rule_sentences_cover_every_live_rule():
+    assert set(RULE_SENTENCES) == LIVE
+
+
+@pytest.mark.parametrize("rid", sorted(RULE_SENTENCES))
+def test_rule_sentence_has_no_stress_words(rid):
+    """인라인 코드 안의 예시(R-DOC-12가 금지어를 드는 자리, `<!-- -->` 주석 예시)는 검사하지 않는다."""
+    found = STRESS.findall(strip_code(RULE_SENTENCES[rid]))
+    assert not found, f"{rid} 룰 문장에 강조 표현이 있다: {found} — 조건과 행동을 평서문으로 적는다(R-DOC-12)"
+
+
+@pytest.mark.parametrize("rid", sorted(set(RULE_SENTENCES) - BOLD_TERM_RULES))
+def test_rule_sentence_has_no_bold(rid):
+    bold = re.findall(r"\*\*[^*]+\*\*", strip_code(RULE_SENTENCES[rid]))
+    assert not bold, (
+        f"{rid} 룰 문장에 굵은 글씨가 있다: {bold} — 강조면 걷어 내고, 용어 정의면 BOLD_TERM_RULES에 넣는다"
+    )
+
+
+def test_stress_pattern_catches_what_it_should():
+    assert STRESS.search("트레일러를 반드시 붙인다")
+    assert STRESS.search("절대 쓰지 않는다")
+    assert STRESS.search("하지 않는다!")
+    assert not STRESS.search("절대 경로로 적는다")
+    assert not STRESS.search(strip_code("`IMPORTANT`, `반드시`는 쓰지 않는다 `<!-- R-GIT-03 -->`"))
+
+
+def test_gate_hook_rule_uses_git_hook_and_real_commit_content():
+    """훅이 명령 문자열이나 스테이지 상태로 범위를 정하면 `git commit -- <경로>`·`commit -a`에서 코드 커밋을 문서 전용으로 오판한다."""
+    text = RULE_SENTENCES["R-TEST-11"]
+    assert "pre-commit" in text and "core.hooksPath" in text
+    assert "git diff --cached --name-only" in text, "훅은 실제로 커밋에 들어가는 파일로 범위를 정해야 한다"
+    assert "R-GIT-07" in text, "훅이 강제하는 금지(R-GIT-07)를 가리켜야 한다"
+
+
+def test_gate_hook_rule_states_claude_hook_blocking_exit_code():
+    """Claude Code 훅은 종료 코드 2만 막는다. 이 사실이 빠지면 실패해도 막지 못하는 훅이 만들어진다."""
+    text = RULE_SENTENCES["R-TEST-11"]
+    assert "종료 코드 2" in text and "종료 코드 1" in text
+
+
+def test_deny_rule_keeps_prose_ban_and_requires_trial():
+    """deny 패턴은 플래그 위치에 따라 걸리지 않을 수 있어, 문장 금지(R-GIT-07)를 대신하지 못하고 시험이 필요하다."""
+    text = RULE_SENTENCES["R-GIT-11"]
+    assert "permissions.deny" in text and "R-GIT-07" in text and "시험" in text
+
+
+def test_skill_covers_rules_that_need_state_outside_docs():
+    """스킬은 룰 문장만 넣는다. 문서 밖 상태(훅·deny 룰)를 요구하는 룰은 SKILL.md가 점검·보고 대상으로 이름을 들어야 한다."""
+    skill = read(SKILL_DIR / "SKILL.md")
+    for rid in ("R-TEST-11", "R-GIT-11", "R-DOC-12"):
+        assert rid in skill, f"SKILL.md가 {rid}를 다루지 않는다"
+    assert ".claude/settings.json" in skill
+
+
 # ---- 카탈로그와 다른 문서의 정합성 ----
 
 
