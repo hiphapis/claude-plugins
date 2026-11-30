@@ -21,7 +21,9 @@ RULES = read(RULES_MD)
 ALLOWED_TAGS = {"gh", "vault", "ko", "personal", "outward"}
 HEADING = re.compile(
     r"^### (?P<id>R-(?P<cat>[A-Z]+)-(?P<num>\d{2})) (?P<title>.+?) (?P<stars>★{1,5})"
-    r"(?P<tags>(?: \[[a-z]+\])*)(?: \(v(?P<ver>\d+) (?P<kind>변경|추가|삭제)\))?$"
+    r"(?P<tags>(?: \[[a-z]+\])*)"
+    # 추가된 뒤 바뀐 룰은 추가 버전을 남긴다: (v9 추가, v21 변경)
+    r"(?: \((?:v(?P<added>\d+) 추가, (?=v\d+ 변경))?v(?P<ver>\d+) (?P<kind>변경|추가|삭제)\))?$"
 )
 # R-ROLE-06~08·10·11, R-BASE-01～03·08 같은 묶음 표기도 개별 ID로 풀어낸다
 ID_GROUP = re.compile(r"R-([A-Z]+)-(\d{2})((?:[~～·]\d{2})*)")
@@ -135,6 +137,34 @@ def test_version_tag_is_backed_by_history(m):
     assert m.group("id") in expand_ids(HISTORY_ENTRIES[ver]), (
         f"{m.group('id')}에 (v{ver} {m.group('kind')})가 붙었는데 변경 이력 v{ver}에 언급이 없다"
     )
+    if m.group("added"):
+        added = int(m.group("added"))
+        assert added < ver, f"{m.group('id')}의 추가 버전 v{added}가 변경 버전 v{ver}보다 작지 않다"
+        assert m.group("id") in expand_ids(HISTORY_ENTRIES[added]), (
+            f"{m.group('id')}에 (v{added} 추가)가 붙었는데 변경 이력 v{added}에 언급이 없다"
+        )
+
+
+def test_rules_added_after_v1_keep_their_added_version():
+    """변경 이력에 '추가'로 적힌 룰은 뒤에 바뀌어도 제목에 추가 버전이 남아야 한다.
+
+    추가 버전이 사라지면 그보다 낮은 버전을 적용한 리포에서 새 룰이 '바뀐 룰'로 분류돼
+    추가되지 않고 미결정(누락)으로 남는다.
+    """
+    added_in = {}
+    for ver, entry in HISTORY_ENTRIES.items():
+        for part in re.findall(r"((?:R-[A-Z]+-\d{2}(?:[~～·]\d{2})*(?:[·,] ?)?)+) 추가", entry):
+            for rid in expand_ids(part):
+                added_in[rid] = min(ver, added_in.get(rid, ver))
+    assert added_in, "변경 이력에서 추가된 룰을 하나도 찾지 못했다"
+    for m in _rule_headings():
+        rid = m.group("id")
+        if rid not in added_in or rid in DELETED:
+            continue
+        shown = int(m.group("added") or (m.group("ver") if m.group("kind") == "추가" else 0))
+        assert shown == added_in[rid], (
+            f"{rid}는 v{added_in[rid]}에서 추가됐는데 제목에 추가 버전이 없거나 다르다"
+        )
 
 
 def test_current_version_has_tagged_rules():
