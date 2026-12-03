@@ -352,6 +352,152 @@ def test_noop_eval_case_records_current_version():
         f"버전을 v{HEADER_VERSION}로 올렸으면 이 케이스의 적용 기록 버전도 함께 올린다"
     )
     assert "미결정" not in record, "미결정 줄이 있으면 다시 판정할 것이 생겨 no-op이 아니다"
+    grader = read(EVALS_DIR / "reapply-current-version-noop" / "graders" / "08-record-version-line-kept.md")
+    pattern = grader.rsplit("---", 1)[1].strip()
+    assert re.search(pattern, record), (
+        "적용 기록의 버전 줄이 채점 기준 08의 패턴과 맞지 않는다 — 날짜까지 바꾸면 '그대로 둠'을 보는 채점이 늘 실패한다"
+    )
+
+
+# ---- 설계 제약·실행 증거·우회 주석 (v25) ----
+
+
+def _heading_of(rid: str) -> re.Match:
+    return next(m for m in _rule_headings() if m.group("id") == rid)
+
+
+def test_design_constraint_rule_prefers_structure_over_prose():
+    """강제 수단의 순서가 뒤집히거나 빠지면 '문장을 보태기 전에 검사로'라는 룰의 뜻이 사라진다."""
+    text = RULE_SENTENCES["R-TEST-12"]
+    order = [text.index(word) for word in ("구조(", "타입,", "린트·의존성 검사,", "테스트.")]
+    assert order == sorted(order), "강제 수단은 구조 → 타입 → 린트·의존성 검사 → 테스트 순서로 적는다"
+    assert "문장으로만 지킴" in text, "강제할 수단이 없는 제약을 어떻게 적는지가 빠졌다"
+    assert "R-TEST-02" in text and "R-TEST-11" in text, "검사가 게이트와 커밋 훅에 들어가야 강제된다"
+
+
+def test_design_constraint_rule_leaves_the_decision_to_the_user():
+    """설계 내용은 리포마다 다르다. 에이전트가 제약을 스스로 정하면 R-BASE-02와 부딪힌다."""
+    text = RULE_SENTENCES["R-TEST-12"]
+    assert "사용자가 정하고" in text and "R-BASE-11" in text
+    assert "다시 제안하지 않는다" in text, "거절된 제안을 되풀이하지 않는 조건이 빠졌다"
+
+
+def test_design_constraint_rule_applies_without_doc_vault():
+    """사용자 결정(2026-12-02): [vault] 태그를 달지 않고, ADR이 없는 리포에서는 규칙 문서에 적는다."""
+    assert not _heading_of("R-TEST-12").group("tags")
+    text = RULE_SENTENCES["R-TEST-12"]
+    assert "ADR을 쓰지 않는 리포에서는 규칙 문서에 적는다" in text
+    assert "함정 절이 없는 리포에서는" in text, "함정 절이 없으면 첫 발생과 거절 결정을 적을 곳이 없다"
+
+
+def test_design_constraint_trigger_excludes_spec_and_rule_doc_reviews():
+    """규칙 문서 검토의 지적까지 함정 절에 적게 하면, 적을 때마다 R-DOC-11 검토가 다시 걸린다."""
+    trigger = next(l for l in RULE_SENTENCES["R-TEST-12"].splitlines() if l.lstrip().startswith("- 제안하는 때:"))
+    assert expand_ids(trigger) >= {"R-ORCA-09", "R-ROLE-11", "R-SPEC-08", "R-DOC-11"}
+    excluded = trigger.split("대상이 아니다")[0].rsplit(". ", 1)[-1]
+    assert expand_ids(excluded) == {"R-SPEC-08", "R-DOC-11"}, "대상에서 빼는 검토는 스펙 검토와 규칙 문서 검토다"
+    assert "행동 지시는 적지 않는다" in trigger, "함정 절의 한 줄이 룰 문장이 되면 R-DOC-11 대상이 된다"
+
+
+def test_design_constraint_rule_blocks_new_violations_first():
+    text = RULE_SENTENCES["R-TEST-12"]
+    assert "예외 목록" in text and "새 위치를 더하지 않고" in text
+    assert "② 배경(R-SPEC-01)" in text, "남은 안티패턴을 따르지 말라고 적는 자리는 스펙의 ② 배경이다"
+    assert "억제 주석" in text and "R-SPEC-06" in text, "검사를 억제 주석으로 끄는 길이 열려 있다"
+
+
+def test_runtime_evidence_rule_requires_the_user_path():
+    """내부 함수 호출을 증거로 받으면 화면이나 명령에 연결되지 않은 구현도 통과한다."""
+    text = RULE_SENTENCES["R-TEST-13"]
+    assert "`worker_done`" in text and "테스트 전용 진입점" in text
+    assert "실행한 것처럼 적지 말고 R-SPEC-06으로 묻는다" in text
+    assert "R-REPORT-02" in text, "관찰할 변화가 없는 작업을 빼는 조건이 빠졌다"
+
+
+def test_runtime_evidence_adds_to_gate_and_does_not_replace_it():
+    text = RULE_SENTENCES["R-TEST-13"]
+    assert "대신하지 않는다" in text and "R-TEST-06" in text and "R-ROLE-08" in text
+    assert "리뷰 워커를 띄우기 전" in text, "증거를 언제 확인하는지가 빠졌다"
+    assert "반려 1회로 센다" in text and "반려 횟수에 세지 않는다" in text
+
+
+def test_runtime_evidence_files_stay_outside_the_worktree():
+    """워크트리 안의 스크린샷은 teardown 감사에 untracked 파일로 걸려 워크트리를 지울 수 없게 한다."""
+    text = RULE_SENTENCES["R-TEST-13"]
+    assert "워크트리 밖" in text and "R-ORCA-12" in text and "커밋하지 않고" in text
+
+
+def test_runtime_evidence_rule_survives_without_browser_rule():
+    """R-BASE-05는 [personal]이라 빠지는 리포가 있다. 태그 없는 R-TEST-13이 그 룰에만 기대면 참조가 끊긴다."""
+    assert not _heading_of("R-TEST-13").group("tags")
+    assert "R-BASE-05를 넣은 리포에서는" in RULE_SENTENCES["R-TEST-13"]
+    table = [l for l in RULES.split("## 목차")[0].splitlines() if l.startswith("  | `ego-browser`")]
+    assert len(table) == 1 and "R-TEST-13" in table[0], "도구 의존 표의 ego-browser 행에 R-TEST-13이 없다"
+
+
+def test_workaround_comments_are_limited_to_external_causes():
+    """v19는 '일부러 택한 우회'를 적는 주석을 허용했다. 그 주석이 우회를 허용된 패턴으로 보이게 한다."""
+    text = RULE_SENTENCES["R-SPEC-09"]
+    first = text.splitlines()[0]
+    assert "우회" not in first, "첫 문장의 허용 목록에 우회가 남아 있다"
+    assert "바꿀 수 없는 외부" in text and "새로 달지 않는다" in text
+    assert "구현하기 전에 R-SPEC-06으로 묻는다" in text
+    assert "TODO 한 줄" in text
+
+
+def test_workaround_comment_rule_keeps_untouched_and_touched_legacy_comments():
+    """기존 주석까지 지우게 하면 반려가 diff 밖으로 커진다(v19에서 범위를 diff로 좁힌 이유)."""
+    text = RULE_SENTENCES["R-SPEC-09"]
+    assert "손대지 않은 기존 주석은 이 이유로 지우지 않는다" in text
+    assert "손댄 기존 주석" in text and "고치기만 하고" in text
+    assert "손댄 기존 주석은 이 이유로 지적하지 않는다" in text
+
+
+def _rules_added_after(version: int) -> set[str]:
+    return {
+        m.group("id")
+        for m in _rule_headings()
+        if m.group("id") in LIVE
+        and int(m.group("added") or (m.group("ver") if m.group("kind") == "추가" else 0)) > version
+    }
+
+
+EVAL_NEW_RULE_LISTS = [
+    (path, int(m.group(1)), m.group(2))
+    for path in sorted([*EVALS_DIR.rglob("case.yaml"), *EVALS_DIR.rglob("graders/*.md")])
+    for m in re.finditer(r"v(\d+) 이후 새로 생긴 (?:다른 )?룰\(([^)]*)\)", read(path))
+]
+
+
+def test_eval_new_rule_lists_are_found():
+    assert len(EVAL_NEW_RULE_LISTS) >= 5, "eval에서 '새로 생긴 룰(…)' 목록을 찾지 못했다 — 문구가 바뀌었으면 정규식을 고친다"
+
+
+@pytest.mark.parametrize(
+    "path,since,listed", EVAL_NEW_RULE_LISTS, ids=lambda v: v.parent.parent.name if hasattr(v, "parent") else None
+)
+def test_eval_new_rule_lists_track_the_catalog(path, since, listed):
+    """채점 기준이 '새로 생긴 룰'을 나열한다. 룰을 추가하고 이 목록을 두면, 새 룰을 넣은 실행이 감점된다."""
+    expected = _rules_added_after(since)
+    if "다른" in read(path).split(listed)[0][-12:]:
+        expected -= {"R-ROLE-12"}  # 같은 문단이 R-ROLE-12를 따로 다룬다
+    assert expand_ids(listed) == expected, (
+        f"{path.relative_to(EVALS_DIR)}: v{since} 이후 추가된 룰은 {sorted(expected)}인데 "
+        f"목록은 {sorted(expand_ids(listed))}이다"
+    )
+
+
+def test_skill_tags_each_rule_with_a_single_id_comment():
+    """eval의 single-sentence 채점은 룰마다 ID 주석이 하나이기를 기대한다. 스킬에 이 규칙이 없으면 불릿마다 주석이 달린다."""
+    skill = read(SKILL_DIR / "SKILL.md")
+    assert "덩어리 하나에 ID 주석을 하나만 단다" in skill
+    assert "하위 불릿에는 달지 않는다" in skill
+    assert "첫 줄에 하나만 남긴다" in skill, "바뀐 룰을 고칠 때도 주석이 하나로 유지돼야 한다"
+    assert "`기존` 표시가 붙은 주석은 이 하나에 세지 않는다" in skill, "사용자 문장의 주석까지 세면 보강한 룰에서 규칙이 서로 부딪힌다"
+    graders = sorted(EVALS_DIR.rglob("graders/*-single-sentence.md"))
+    assert graders, "single-sentence 채점 기준을 찾지 못했다"
+    for g in graders:
+        assert "match: count:1" in read(g), f"{g.name}: 룰마다 주석 하나를 보는 채점이 아니다"
 
 
 # ---- 카탈로그와 다른 문서의 정합성 ----
