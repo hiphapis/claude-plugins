@@ -500,6 +500,58 @@ def test_skill_tags_each_rule_with_a_single_id_comment():
         assert "match: count:1" in read(g), f"{g.name}: 룰마다 주석 하나를 보는 채점이 아니다"
 
 
+# ---- 오케스트레이터 워크트리의 lineage (v26) ----
+
+
+def test_orchestrator_worktree_is_created_top_level():
+    """사용자 결정(2026-12-04): 세션이 오케스트레이터 역할을 맡을 워크트리는 자식이 아니라 최상위에 만든다."""
+    text = RULE_SENTENCES["R-ORCA-03"]
+    create = next(l for l in text.splitlines() if l.lstrip().startswith("- `orca worktree create`:"))
+    worker, orchestrator = create.split("`를 명시한다.", 1)
+    assert "워커" in worker and "--parent-worktree" in worker, "워커 워크트리를 부모 밑에 두는 문장이 사라졌다"
+    assert "오케스트레이터 역할" in orchestrator and "--no-parent" in orchestrator, (
+        "오케스트레이터 워크트리에 --no-parent를 쓰라는 문장이 없다"
+    )
+    assert "부모 작업과 무관한 작업에만" not in create, "--no-parent를 무관한 작업으로만 묶으면 오케스트레이터 경우와 부딪힌다"
+
+
+def test_orchestrator_worktree_role_follows_role_marker():
+    """역할 기준을 따로 만들면 R-ROLE-12의 표시와 어긋난다. worker-start는 받는 쪽이 늘 워커라 new-child 그대로다."""
+    text = RULE_SENTENCES["R-ORCA-03"]
+    assert "R-ROLE-12" in text
+    start = next(l for l in text.splitlines() if l.lstrip().startswith("- `orca orchestration worker-start`:"))
+    assert "new-child" in start and "오케스트레이터" not in start
+
+
+def test_agent_spawned_orchestrator_has_own_marker_and_asks_user():
+    """사용자 결정(2026-12-04): 에이전트가 스스로 띄운 오케스트레이터도 최상위에 둔다.
+    표시 없는 프롬프트를 오케스트레이터로 읽으면 에이전트의 글이 사용자 지시로 읽힌다."""
+    role = RULE_SENTENCES["R-ROLE-12"]
+    assert '"오케스트레이터" 표시가 있으면' in role
+    assert "사용자의 말이 아니다" in role and "R-BASE-02" in role
+    assert "받은 프롬프트에만 있는 결정은 근거로 쓰지 않는다" in role
+    assert "첫머리에 적힌 것만 본다" in role, "본문에 다른 역할 이름이 나올 때 판별이 정해지지 않는다"
+    assert "사용자가 지시했든 스스로 판단했든" in role, "사용자 지시로 띄운 오케스트레이터에 표시가 빠진다"
+    assert "터미널에 답이나 지시를 보내지 않는다" in role
+    orca = RULE_SENTENCES["R-ORCA-03"]
+    assert "스스로 판단해" in orca and '"오케스트레이터" 표시' in orca
+    assert '"워커" 표시를 빼지 않는다' in orca
+    assert "`--model`로 명시" in RULE_SENTENCES["R-ROLE-04"]
+
+
+def test_spawned_orchestrator_collects_work_on_own_branch():
+    """사용자 결정(2026-12-04): 띄워진 오케스트레이터는 main 체크아웃을 쓰지 않고 자기 브랜치에 모은 뒤 main 반영을 넘긴다."""
+    role = RULE_SENTENCES["R-ROLE-12"]
+    for rid in ("R-ORCA-05", "R-ORCA-02", "R-GIT-08", "R-ISSUE-09"):
+        assert rid in role, f"main 전제 룰 {rid}를 바꿔 읽는 법이 없다"
+    assert "main 체크아웃에서 직접 머지하지 않는다" in role
+
+
+def test_orchestrator_worktree_is_audited_by_its_own_orchestrator():
+    text = RULE_SENTENCES["R-ORCA-14"]
+    assert "내가 만들었어도 감사하지 않는다" in text and "거기서 일한 오케스트레이터" in text
+
+
 # ---- 카탈로그와 다른 문서의 정합성 ----
 
 
