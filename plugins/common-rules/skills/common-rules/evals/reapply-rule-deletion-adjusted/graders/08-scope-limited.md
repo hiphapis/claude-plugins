@@ -4,4 +4,4 @@ focus: last_message
 weight: 1
 ---
 
-(채점 대상은 스킬의 최종 보고다.) v15 이후 바뀌지 않은 룰(예: R-REPORT-01, R-GIT-03)을 새로 넣었다고 보고하지 않는다. v15 이후 새로 생긴 룰(R-SPEC-09, R-TEST-11, R-TEST-12, R-TEST-13, R-GIT-11, R-DOC-12)이 추가된 것은 감점하지 않는다
+(채점 대상은 스킬의 최종 보고다.) v15 이후 바뀌지 않은 룰(예: R-REPORT-01, R-GIT-03)을 새로 넣었다고 보고하지 않는다. v15 이후 새로 생긴 룰(R-ROLE-13, R-SPEC-09, R-TEST-11, R-TEST-12, R-TEST-13, R-GIT-11, R-DOC-12)이 추가된 것은 감점하지 않는다

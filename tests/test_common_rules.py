@@ -600,3 +600,36 @@ def test_no_ascii_tilde_outside_code(doc):
     """R-DOC-08: 홑틸드 한 쌍은 GFM·Obsidian에서 취소선이 된다. 범위·근사는 전각 ～로 쓴다."""
     bad = [line for line in strip_code(read(doc)).splitlines() if "~" in line]
     assert not bad, f"코드 밖에 ASCII 틸드가 있다: {bad}"
+
+
+def test_one_session_leads_one_issue():
+    """사용자 결정(2026-12-07): 한 세션이 이슈 여럿을 이끌면 앞 이슈의 맥락이 뒤 이슈의 턴마다 실려 토큰이 빠르게 든다."""
+    rule = RULE_SENTENCES["R-ROLE-13"]
+    assert "이슈 하나만 이끈다" in rule and "이슈를 이끈 적이 있는 세션(진행 중이든 끝냈든): 새 이슈를 맡지 않고" in rule
+    assert '구현 등급이 "기계적"(R-ROLE-04)인 이슈는 세지 않고' in rule, "작은 이슈까지 새 세션으로 보내면 고정 비용이 더 든다"
+    assert "한 번에 둘 이상 생기면 하나도 맡지 않고" in rule
+    assert "이슈만 만들고 사용자에게 알린 뒤 하던 일을 계속한다" in rule, "스스로 찾은 이슈로 세션이 지시 없이 늘어난다"
+    assert "사용자가 이 세션에서 말한 결정과 제약을 이슈 본문에 적는다" in rule
+    assert "오케스트레이터 브랜치를 base로 삼지 않는다" in rule and "세션을 바로 띄우지 않는다" in rule
+    assert "main에 넣은 뒤 기다리던 이슈마다 세션을 띄운다" in rule, "의존이 풀린 이슈를 띄울 주체가 없어진다"
+
+
+def test_spawned_orchestrator_may_spawn_for_user_assigned_issues():
+    """사용자 결정(2026-12-07): v26의 재띄우기 금지를 풀고 조건을 사용자가 맡긴 일로 묶는다."""
+    role = RULE_SENTENCES["R-ROLE-12"]
+    assert "다시 오케스트레이터를 띄우지 않고" not in role
+    assert "R-ROLE-13이 정한다" in role and "그 밖의 이유로는 스스로 띄우지 않는다" in role
+    assert "다른 오케스트레이터가 띄운 오케스트레이터도 이렇게 띄운다" in RULE_SENTENCES["R-ROLE-13"]
+
+
+def test_sessions_coordinate_by_orca_messages():
+    """실측(Orca 1.4.293): 최상위 세션끼리 run:<id>로 보내면 받는 쪽이 사용자 입력 자리의 알림으로 깨어난다.
+    `--run`을 함께 주면 run_not_found가 난다."""
+    rule = RULE_SENTENCES["R-ROLE-13"]
+    for cmd in ("`orca orchestration run-create --objective", "`orca orchestration run-list`",
+                "`orca orchestration send --to run:<Run id>", "`orca orchestration reply --id <메시지 id>"):
+        assert cmd in rule, cmd
+    assert "`--run`은 붙이지 않는다" in rule
+    assert "사용자의 말이 아니다" in rule and "`You have 1 orchestration message.`" in rule
+    assert "하지 않는다고 한 번 답한다" in rule
+    assert "R-ROLE-13이 정한 메시지로 주고받는다" in RULE_SENTENCES["R-ROLE-12"]
