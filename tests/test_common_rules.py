@@ -539,17 +539,39 @@ def test_agent_spawned_orchestrator_has_own_marker_and_asks_user():
     assert "`--model`로 명시" in RULE_SENTENCES["R-ROLE-04"]
 
 
-def test_spawned_orchestrator_collects_work_on_own_branch():
-    """사용자 결정(2026-12-04): 띄워진 오케스트레이터는 main 체크아웃을 쓰지 않고 자기 브랜치에 모은 뒤 main 반영을 넘긴다."""
+def test_orchestrator_branch_is_synced_with_main_by_merge():
+    """사용자 결정(2026-12-07): 오케스트레이터 브랜치에 쌓은 일은 rebase가 아니라 main을 첫 부모로 둔 merge로 맞춘다.
+    rebase는 워커 커밋을 다시 만들어 진행 중인 워커가 같은 충돌을 다시 받고 teardown이 미머지로 본다(실측)."""
     role = RULE_SENTENCES["R-ROLE-12"]
-    for rid in ("R-ORCA-05", "R-ORCA-02", "R-GIT-08", "R-ISSUE-09"):
-        assert rid in role, f"main 전제 룰 {rid}를 바꿔 읽는 법이 없다"
-    assert "main 체크아웃에서 직접 머지하지 않는다" in role
+    order = [role.index(c) for c in ("`git switch --detach main`", "`git merge --no-ff -m <메시지> <오케스트레이터 브랜치>`",
+                                      "`git branch -f <오케스트레이터 브랜치> HEAD`", "`git switch <오케스트레이터 브랜치>`")]
+    assert order == sorted(order), "main을 첫 부모로 두는 merge 순서가 바뀌었다"
+    assert "rebase하지 않는다" in role and "`--no-ff` merge는 이 단계에서만 쓴다" in role
+    assert "--remerge-diff" in role
+    assert "`git -C <main 체크아웃 경로> merge --ff-only <오케스트레이터 브랜치>`" in role
+    assert "stash·reset·checkout으로 치우지 않고" in role
+    assert "내가 넣지 않은 커밋이 있으면 push하기 전에 사용자에게 묻는다" in role
 
 
-def test_orchestrator_worktree_is_audited_by_its_own_orchestrator():
+def test_worker_worktrees_are_removed_before_orchestrator_worktree():
+    role = RULE_SENTENCES["R-ROLE-12"]
+    assert "워커 워크트리를 먼저 감사하고 지운 뒤" in role
+
+
+def test_merge_conflict_and_pull_rebase_exceptions():
+    """실측: merge 중 `git commit -- <경로>`는 거부되고, pull --rebase는 merge 커밋을 펴 같은 충돌을 다시 낸다."""
+    role = RULE_SENTENCES["R-ROLE-12"]
+    assert "`git commit`(pathspec 없이)" in role
+    assert "merge 커밋이 생긴 뒤에만" in role
+    assert "로 읽는다" in role and "R-GIT-10" in role
+    assert "`git pull --rebase`하지 않는다" in RULE_SENTENCES["R-GIT-08"]
+
+
+def test_orchestrator_worktree_is_checked_by_its_own_orchestrator():
     text = RULE_SENTENCES["R-ORCA-14"]
-    assert "내가 만들었어도 감사하지 않는다" in text and "거기서 일한 오케스트레이터" in text
+    assert "내가 만들었어도 감사하지 않는다" in text
+    assert "스스로 지우지 않는다" in text and "사용자에게 넘기고" in text
+    assert "teardown 감사를 돌린다" in text, "감사를 몇 가지 확인으로 대신하면 ignored 자산과 stash를 놓친다"
 
 
 # ---- 카탈로그와 다른 문서의 정합성 ----
