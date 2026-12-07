@@ -630,6 +630,14 @@ def test_spawned_orchestrator_may_spawn_for_user_assigned_issues():
     assert "다른 오케스트레이터가 띄운 오케스트레이터도 이렇게 띄운다" in RULE_SENTENCES["R-ROLE-13"]
 
 
+def test_worktree_display_name_describes_the_work():
+    """사용자 결정(2026-12-07). 실측(Orca 1.4.293): --display-name은 브랜치와 경로를 바꾸지 않는다."""
+    rule = RULE_SENTENCES["R-ORCA-17"]
+    assert "`orca worktree set --worktree path:<경로> --display-name <이름>`" in rule
+    assert "`#<이슈 번호> <이슈 제목>`" in rule and "상태 이모지는 뺀다" in rule
+    assert "브랜치와 경로는 그대로다" in rule
+
+
 def test_sessions_coordinate_by_orca_messages():
     """실측(Orca 1.4.293): 최상위 세션끼리 run:<id>로 보내면 받는 쪽이 사용자 입력 자리의 알림으로 깨어난다.
     `--run`을 함께 주면 run_not_found가 난다."""
