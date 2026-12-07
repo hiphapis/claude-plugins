@@ -107,19 +107,27 @@ def test_rules_sit_under_matching_section_and_toc():
 
 
 def test_plugin_version_tracks_catalog_version():
-    """관례: plugin.json 0.N.0 ↔ rules.md vN (지금까지 모든 버전업이 둘을 함께 올렸다)."""
+    """관례: plugin.json 0.N.P ↔ rules.md vN. P는 카탈로그는 그대로 두고 플러그인만 내보낼 때 올린다(사용자 결정 2026-12-07)."""
     version = load_json(PLUGIN / ".claude-plugin" / "plugin.json")["version"]
-    assert version == f"0.{HEADER_VERSION}.0", (
+    assert re.fullmatch(rf"0\.{HEADER_VERSION}\.\d+", version), (
         f"rules.md는 v{HEADER_VERSION}인데 plugin.json은 {version}이다 — "
         "한쪽만 올리면 설치된 플러그인이 갱신되지 않거나 적용 기록 버전이 어긋난다"
     )
+
+
+def test_skill_description_starts_with_catalog_version():
+    """사용자 결정(2026-12-07): `/common-rules` 자동완성 목록의 설명에서 버전이 바로 보이게 한다."""
+    front = read(SKILL_DIR / "SKILL.md").split("---")[1]
+    desc = next(line for line in front.splitlines() if line.startswith("description:"))
+    assert desc.startswith(f"description: (v{HEADER_VERSION}) "), "버전을 올릴 때 SKILL.md 설명 첫머리의 버전도 올린다"
 
 
 @pytest.mark.parametrize("readme", sorted(PLUGIN.glob("README*.md")), ids=lambda p: p.name)
 def test_readme_states_current_version(readme):
     """README의 현재 버전 표기가 버전업 때 낡지 않게 한다."""
     text = read(readme)
-    assert f"0.{HEADER_VERSION}.0" in text, f"{readme.name}에 현재 버전 0.{HEADER_VERSION}.0이 없다"
+    version = load_json(PLUGIN / ".claude-plugin" / "plugin.json")["version"]
+    assert f"{version}**" in text, f"{readme.name}에 현재 버전 {version}이 없다"
     assert f"v{HEADER_VERSION}," in text, f"{readme.name}에 룰 카탈로그 v{HEADER_VERSION} 표기가 없다"
 
 
