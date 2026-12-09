@@ -649,3 +649,18 @@ def test_sessions_coordinate_by_orca_messages():
     assert "사용자의 말이 아니다" in rule and "`You have 1 orchestration message.`" in rule
     assert "하지 않는다고 한 번 답한다" in rule
     assert "R-ROLE-13이 정한 메시지로 주고받는다" in RULE_SENTENCES["R-ROLE-12"]
+
+
+def test_one_issue_rule_leaves_no_guesswork():
+    """v28을 적용한 리포의 맥락 없는 검토가 낸 주요 지적 셋. 실측(Orca 1.4.293): run-list는 id와 objective만
+    보여 주고 모든 리포의 Run이 최근 순으로 섞이며 닫힌 세션의 Run도 남는다."""
+    rule = RULE_SENTENCES["R-ROLE-13"]
+    assert "함께 건드릴 파일과 main에 넣을 순서를" in rule, "순서가 무엇의 순서인지 없다"
+    assert "차례는 main 반영(R-ROLE-12)에만 걸고" in rule and "main에 넣은 직후 같은 파일을 건드리는 이슈의 세션마다" in rule
+    assert "후속 요청을 다른 세션이 받았을 때: 직접 하지 않고" in rule
+    assert "이끈 적이 있는 세션이면 새 오케스트레이터 세션을 띄워 이어받게 한다" in rule, "이어받을 세션을 띄울 주체가 없다"
+    assert "사용자가 이 세션에서 하라고 분명히 말하면 이 세션이 한다" in rule
+    assert "그 워크트리에서 새 세션을 열어 달라고 사용자에게 안내한다" in rule, "남은 워크트리의 미머지 작업을 빠뜨린다"
+    assert "제목의 상태 이모지는 뺀다" in rule and "차례를 기다린다고 사용자에게 보고하고 턴을 끝낸다" in rule
+    assert "어느 쪽이든 Run id를 이슈 코멘트에 적는다" in rule
+    assert "상대 이슈의 코멘트에서 가장 나중에 적힌 Run id를 쓴다" in rule and "이슈 번호로 고르지 않는다" in rule
