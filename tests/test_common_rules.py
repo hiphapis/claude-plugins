@@ -577,8 +577,7 @@ def test_merge_conflict_and_pull_rebase_exceptions():
 
 def test_orchestrator_worktree_is_checked_by_its_own_orchestrator():
     text = RULE_SENTENCES["R-ORCA-14"]
-    assert "내가 만들었어도 감사하지 않는다" in text
-    assert "스스로 지우지 않는다" in text and "사용자에게 넘기고" in text
+    assert "`caller_terminal_in_target_workspace`로 거부한다" in text, "실측(Orca 1.4.293): 자기 워크트리는 지울 수 없다"
     assert "teardown 감사를 돌린다" in text, "감사를 몇 가지 확인으로 대신하면 ignored 자산과 stash를 놓친다"
 
 
@@ -664,3 +663,32 @@ def test_one_issue_rule_leaves_no_guesswork():
     assert "제목의 상태 이모지는 뺀다" in rule and "차례를 기다린다고 사용자에게 보고하고 턴을 끝낸다" in rule
     assert "어느 쪽이든 Run id를 이슈 코멘트에 적는다" in rule
     assert "상대 이슈의 코멘트에서 가장 나중에 적힌 Run id를 쓴다" in rule and "이슈 번호로 고르지 않는다" in rule
+
+
+def test_other_orchestrator_session_removes_finished_orchestrator_worktree():
+    """사용자 결정(2026-12-09). 실측(Orca 1.4.293): 밖에서 지우면 Orca가 그 워크트리의 세션을 묻지 않고 끝낸다.
+    끝나는 세션의 종료 훅이 untracked 파일을 남겨 첫 삭제가 실패했다."""
+    text = RULE_SENTENCES["R-ORCA-14"]
+    assert "다른 오케스트레이터 세션이 지운다" in text
+    for cond in ("가 `CLOSED`다", "(`comment`)가 `삭제 가능`이다", "모두 `done`이다"):
+        assert cond in text, f"살아 있는 세션을 끝낼 수 있다: {cond}"
+    assert "다시 감사해 SAFE일 때 한 번 더 지운다" in text and "`--force`는 쓰지 않는다" in text
+    assert "삭제를 다른 세션에 남기는 것으로 읽는다(R-ORCA-14)" in RULE_SENTENCES["R-ROLE-12"]
+    assert "내가 만든 워커 워크트리가" in text, "내가 띄운 오케스트레이터의 워크트리를 조건 없이 감사한다"
+    assert "🟡가 하나라도 있으면 사용자에게 묻지 않고 그대로 둔다" in text
+
+
+def test_orchestrator_session_renames_itself_with_robot_mark():
+    """사용자 결정(2026-12-09). 실측: 세션이 자기 터미널에 /rename을 보내면 제목이 바뀐다."""
+    rule = RULE_SENTENCES["R-ORCA-18"]
+    assert "`orca terminal send --text '/rename 🤖 #<이슈 번호> <이슈 제목>' --enter`" in rule
+    assert "다른 세션의 터미널에는 보내지 않는다" in rule and "워커·서브에이전트는 제목을 바꾸지 않는다" in rule
+
+
+def test_child_issue_is_linked_as_sub_issue():
+    """사용자 결정(2026-12-09): 스스로 찾은 후속 이슈도 sub-issue로 건다."""
+    rule = RULE_SENTENCES["R-ISSUE-10"]
+    assert "`gh issue create --parent <부모 번호>`" in rule and "`gh issue edit <번호> --parent <부모 번호>`" in rule
+    assert "스스로 찾은 후속 이슈(R-ROLE-13)는 그때 이끌던 이슈가 부모다" in rule
+    assert "닫는 기준은 바뀌지 않는다" in rule
+    assert "열린 자식이 없으면 부모도 닫고" in rule, "나눈 부모는 이끄는 세션이 없어 닫을 주체가 없다"
