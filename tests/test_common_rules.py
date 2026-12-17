@@ -1,7 +1,7 @@
-"""common-rules 룰 카탈로그(rules.md)의 버전·ID 규약 검사.
+"""common-rules 룰 카탈로그(rules/*.md, CHANGELOG.md)의 묶음·버전·ID 규약 검사.
 
-스킬은 재실행 때 `(vN 변경|추가|삭제)` 표시와 룰 ID 주석으로 "새로 바뀐 룰만" 다시 대조한다.
-그래서 버전 표기, 변경 표시, ID 참조가 어긋나면 이미 적용한 리포에서 룰이 조용히 누락된다.
+룰 본문은 시점별 묶음 파일로 나뉘어 있고 훅이 세션에 넣는다(docs/plans/2026-12-11-common-rules-auto-load.md).
+묶음 구성, ID 참조, 변경 이력이 어긋나면 룰이 조용히 빠지거나 없는 룰을 가리키게 된다.
 """
 
 from __future__ import annotations
@@ -15,19 +15,36 @@ from conftest import PLUGINS_DIR, load_json, read, strip_code
 
 PLUGIN = PLUGINS_DIR / "common-rules"
 SKILL_DIR = PLUGIN / "skills" / "common-rules"
-RULES_MD = SKILL_DIR / "references" / "rules.md"
-RULES = read(RULES_MD)
+RULES_DIR = PLUGIN / "rules"
+CHANGELOG_MD = PLUGIN / "CHANGELOG.md"
+# 카탈로그의 표시 규칙과 도구 의존 표. 스킬을 다시 쓸 때 스킬 쪽으로 옮긴다.
+CATALOG_NOTES = SKILL_DIR / "references" / "rules.md"
+ALWAYS = "00-always.md"
+BUNDLE_LIMIT = 9000  # 훅 출력 상한 10,000자에서 여유를 둔 값. 묶음 하나가 넘으면 나눈다.
+
+
+def _load_bundle(path) -> tuple[dict[str, str], str]:
+    """묶음 파일의 머리(`키: 값` 줄)와 본문. 훅이 표준 라이브러리만으로 읽으므로 YAML 문법에 기대지 않는다."""
+    text = read(path)
+    assert text.startswith("---\n"), f"{path.name}이 머리(---)로 시작하지 않는다"
+    head, sep, body = text[4:].partition("\n---\n")
+    assert sep, f"{path.name}의 머리가 닫히지 않았다"
+    meta = dict(line.split(": ", 1) for line in head.splitlines())
+    return meta, body
+
+
+BUNDLE_FILES = sorted(RULES_DIR.glob("*.md"))
+BUNDLES = {p.name: _load_bundle(p) for p in BUNDLE_FILES}
+RULES = "\n".join(body for _, body in BUNDLES.values())
 
 ALLOWED_TAGS = {"gh", "vault", "ko", "personal", "outward"}
+# 제목 끝에 버전 표시를 두지 않는다. 언제 바뀌었는지는 CHANGELOG.md에만 적는다.
 HEADING = re.compile(
     r"^### (?P<id>R-(?P<cat>[A-Z]+)-(?P<num>\d{2})) (?P<title>.+?) (?P<stars>★{1,5})"
-    r"(?P<tags>(?: \[[a-z]+\])*)"
-    # 추가된 뒤 바뀐 룰은 추가 버전을 남긴다: (v9 추가, v21 변경)
-    r"(?: \((?:v(?P<added>\d+(?:\.\d+)?) 추가, (?=v[\d.]+ 변경))?v(?P<ver>\d+(?:\.\d+)?) (?P<kind>변경|추가|삭제)\))?$"
+    r"(?P<tags>(?: \[[a-z]+\])*)$"
 )
 # R-ROLE-06~08·10·11, R-BASE-01～03·08 같은 묶음 표기도 개별 ID로 풀어낸다
 ID_GROUP = re.compile(r"R-([A-Z]+)-(\d{2})((?:[~～·]\d{2})*)")
-
 
 
 def vkey(label) -> tuple[int, int]:
@@ -41,13 +58,23 @@ def vlabel(key: tuple[int, int]) -> str:
 
 
 # 카탈로그 버전은 vN 또는 vN.P다(v33.1부터 P가 생겼다). HEADER_VERSION은 N이고 플러그인 0.N.P의 가운데 숫자와 맞춘다.
-HEADER_LABEL = re.search(r"^- 버전: \*\*v(\d+(?:\.\d+)?)\*\*", RULES, re.M).group(1)
+HEADER_LABEL = BUNDLES[ALWAYS][0]["version"]
 HEADER_KEY = vkey(HEADER_LABEL)
 HEADER_VERSION = HEADER_KEY[0]
-HISTORY = RULES.split("## 변경 이력", 1)[1]
+CHANGELOG = read(CHANGELOG_MD)
+HISTORY = CHANGELOG.split("## 버전별 변경", 1)[1]
 HISTORY_ENTRIES = {
     vkey(m.group(1)): m.group(2)
     for m in re.finditer(r"^- v(\d+(?:\.\d+)?) \([\d-]+\): (.*)$", HISTORY, re.M)
+}
+# 지운 룰은 묶음에 헤딩을 남기지 않고 CHANGELOG.md의 표에만 둔다: ID → (지운 버전, 사유)
+DELETED_ROWS = {
+    m.group(1): (m.group(2), m.group(3))
+    for m in re.finditer(
+        r"^\| (R-[A-Z]+-\d{2}) \| .+? \| v(\d+(?:\.\d+)?) \| (.+) \|$",
+        CHANGELOG.split("## 지운 룰", 1)[1].split("## 버전별 변경", 1)[0],
+        re.M,
+    )
 }
 
 
@@ -67,14 +94,28 @@ def expand_ids(text: str) -> set[str]:
 
 
 DEFINED = [m.group("id") for m in _rule_headings() if m]
-DELETED = {m.group("id") for m in _rule_headings() if m and m.group("kind") == "삭제"}
-LIVE = set(DEFINED) - DELETED
+DELETED = set(DELETED_ROWS)
+LIVE = set(DEFINED)
+EVER = LIVE | DELETED
 EVALS_DIR = SKILL_DIR / "evals"
+
+
+def _added_in() -> dict[str, tuple[int, int]]:
+    """변경 이력에 '추가'로 적힌 룰과 그 버전. 이력에 없는 룰은 v1부터 있던 룰이다."""
+    out: dict[str, tuple[int, int]] = {}
+    for ver, entry in HISTORY_ENTRIES.items():
+        for part in re.findall(r"((?:R-[A-Z]+-\d{2}(?:[~～·]\d{2})*(?:[·,] ?)?)+) 추가", entry):
+            for rid in expand_ids(part):
+                out[rid] = min(ver, out.get(rid, ver))
+    return out
+
+
+ADDED_IN = _added_in()
 
 
 def test_every_rule_heading_follows_format():
     bad = [l for l in RULES.splitlines() if l.startswith("### R-") and not HEADING.match(l)]
-    assert not bad, f"형식(### ID 제목 ★ [태그] (vN 변경|추가|삭제))을 벗어난 헤딩: {bad}"
+    assert not bad, f"형식(### ID 제목 ★ [태그])을 벗어난 헤딩: {bad} — 제목 끝에 버전 표시를 붙이지 않는다"
 
 
 def test_rule_ids_are_unique():
@@ -83,10 +124,11 @@ def test_rule_ids_are_unique():
 
 
 def test_rule_numbers_have_no_gaps_per_category():
-    """새 룰은 범주의 다음 번호를 쓰고 번호를 다시 매기지 않는다(SKILL.md 유지보수 절)."""
+    """새 룰은 범주의 다음 번호를 쓰고 번호를 다시 매기지 않는다. 지운 번호는 CHANGELOG.md의 표가 차지한다."""
     by_cat = defaultdict(list)
-    for m in _rule_headings():
-        by_cat[m.group("cat")].append(int(m.group("num")))
+    for rid in EVER:
+        _, cat, num = rid.split("-")
+        by_cat[cat].append(int(num))
     for cat, nums in by_cat.items():
         assert sorted(nums) == list(range(1, max(nums) + 1)), f"R-{cat} 번호에 빈 곳이 있다: {sorted(nums)}"
 
@@ -98,34 +140,59 @@ def test_rule_tags_are_known():
 
 
 def test_each_rule_has_rule_and_reason():
-    blocks = re.split(r"^(?=### R-)", RULES.split("## 변경 이력")[0], flags=re.M)[1:]
+    blocks = re.split(r"^(?=### R-)", RULES, flags=re.M)[1:]
     for block in blocks:
         rid = block.split()[1]
         assert re.search(r"^- 룰: \S", block, re.M), f"{rid}에 '- 룰:' 줄이 없다"
         assert re.search(r"^- 이유: \S", block, re.M), f"{rid}에 '- 이유:' 줄이 없다"
 
 
-def test_rules_sit_under_matching_section_and_toc():
-    toc = dict(re.findall(r"^(\d+)\. .+ \(R-([A-Z]+)\)$", RULES, re.M))
-    sections = re.findall(r"^## (\d+)\. ", RULES, re.M)
-    assert sorted(toc, key=int) == sections, "목차와 '## N.' 절이 일치하지 않는다"
+# ---- 묶음 구성 ----
 
-    current = None
-    for line in RULES.splitlines():
-        if m := re.match(r"^## (\d+)\. ", line):
-            current = toc[m.group(1)]
-        elif m := HEADING.match(line):
-            assert m.group("cat") == current, f"{m.group('id')}가 R-{current} 절 안에 있다"
+
+def _ids_in(name: str) -> list[str]:
+    return [m.group("id") for l in BUNDLES[name][1].splitlines() if (m := HEADING.match(l))]
+
+
+def test_always_bundle_holds_base_rules_and_role_identification():
+    """상시 묶음은 훅이 통째로 넣는다. 모든 대화에 적용되는 R-BASE와, 역할을 알기 전에 읽어야 하는 R-ROLE-12만 둔다."""
+    expected = {i for i in LIVE if i.startswith("R-BASE-")} | {"R-ROLE-12"}
+    assert set(_ids_in(ALWAYS)) == expected
+    meta = BUNDLES[ALWAYS][0]
+    assert meta["bundle"] == "always"
+    assert re.fullmatch(r"\d+(\.\d+)?", meta["version"]), "카탈로그 버전은 상시 묶음의 머리 한 곳에 적는다"
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", meta["date"])
+
+
+@pytest.mark.parametrize("name", [n for n in BUNDLES if n != ALWAYS])
+def test_bundle_states_its_name_and_when_to_open(name):
+    """훅이 `when` 값으로 트리거 표를 만든다. 값이 없으면 그 묶음을 열 계기가 세션에 전달되지 않는다."""
+    meta = BUNDLES[name][0]
+    assert set(meta) == {"bundle", "when"}, f"{name}의 머리에는 bundle과 when만 둔다: {sorted(meta)}"
+    assert name == f"{name[:2]}-{meta['bundle']}.md", f"{name}의 파일 이름과 bundle 값이 다르다"
+    assert meta["when"].strip()
+    assert _ids_in(name), f"{name}에 룰이 없다"
+
+
+def test_bundle_names_are_unique():
+    names = [meta["bundle"] for meta, _ in BUNDLES.values()]
+    assert len(names) == len(set(names))
+
+
+@pytest.mark.parametrize("path", BUNDLE_FILES, ids=lambda p: p.name)
+def test_bundle_stays_under_size_limit(path):
+    size = len(read(path))
+    assert size <= BUNDLE_LIMIT, f"{path.name}이 {size}자다 — {BUNDLE_LIMIT}자를 넘으면 묶음을 나눈다"
 
 
 # ---- 버전 규약 ----
 
 
 def test_plugin_version_tracks_catalog_version():
-    """관례: plugin.json 0.N.P ↔ rules.md vN. P는 카탈로그는 그대로 두고 플러그인만 내보낼 때 올린다(사용자 결정 2026-12-07)."""
+    """관례: plugin.json 0.N.P ↔ 카탈로그 vN. 1.0.0부터는 대응 규칙이 바뀐다(설계 §13.1). 릴리스할 때 이 검사를 그 규칙으로 고친다."""
     version = load_json(PLUGIN / ".claude-plugin" / "plugin.json")["version"]
     assert re.fullmatch(rf"0\.{HEADER_VERSION}\.\d+", version), (
-        f"rules.md는 v{HEADER_LABEL}인데 plugin.json은 {version}이다 — "
+        f"카탈로그는 v{HEADER_LABEL}인데 plugin.json은 {version}이다 — "
         "한쪽만 올리면 설치된 플러그인이 갱신되지 않거나 적용 기록 버전이 어긋난다"
     )
 
@@ -152,59 +219,12 @@ def test_history_is_complete_and_matches_header():
     assert majors == list(range(1, HEADER_VERSION + 1)), "변경 이력에 빠진 버전이 있다"
 
 
-@pytest.mark.parametrize(
-    "m", [m for m in _rule_headings() if m.group("ver")], ids=lambda m: m.group("id")
-)
-def test_version_tag_is_backed_by_history(m):
-    label = m.group("ver")
-    ver = vkey(label)
-    assert ver <= HEADER_KEY, f"{m.group('id')}의 (v{label})가 현재 버전보다 크다"
-    assert m.group("id") in expand_ids(HISTORY_ENTRIES[ver]), (
-        f"{m.group('id')}에 (v{label} {m.group('kind')})가 붙었는데 변경 이력 v{label}에 언급이 없다"
-    )
-    if m.group("added"):
-        added_label = m.group("added")
-        added = vkey(added_label)
-        assert added < ver, f"{m.group('id')}의 추가 버전 v{added_label}가 변경 버전 v{label}보다 작지 않다"
-        assert m.group("id") in expand_ids(HISTORY_ENTRIES[added]), (
-            f"{m.group('id')}에 (v{added_label} 추가)가 붙었는데 변경 이력 v{added_label}에 언급이 없다"
-        )
-
-
-def test_rules_added_after_v1_keep_their_added_version():
-    """변경 이력에 '추가'로 적힌 룰은 뒤에 바뀌어도 제목에 추가 버전이 남아야 한다.
-
-    추가 버전이 사라지면 그보다 낮은 버전을 적용한 리포에서 새 룰이 '바뀐 룰'로 분류돼
-    추가되지 않고 미결정(누락)으로 남는다.
-    """
-    added_in = {}
-    for ver, entry in HISTORY_ENTRIES.items():
-        for part in re.findall(r"((?:R-[A-Z]+-\d{2}(?:[~～·]\d{2})*(?:[·,] ?)?)+) 추가", entry):
-            for rid in expand_ids(part):
-                added_in[rid] = min(ver, added_in.get(rid, ver))
-    assert added_in, "변경 이력에서 추가된 룰을 하나도 찾지 못했다"
-    for m in _rule_headings():
-        rid = m.group("id")
-        if rid not in added_in or rid in DELETED:
-            continue
-        shown = vkey(m.group("added") or (m.group("ver") if m.group("kind") == "추가" else 0))
-        assert shown == added_in[rid], (
-            f"{rid}는 v{vlabel(added_in[rid])}에서 추가됐는데 제목에 추가 버전이 없거나 다르다"
-        )
-
-
-def test_current_version_has_tagged_rules():
-    """버전을 올렸으면 바뀐 룰에 (vN …) 표시가 있어야 재적용 때 대조 대상이 된다."""
-    tagged = {m.group("id") for m in _rule_headings() if m.group("ver") and vkey(m.group("ver")) == HEADER_KEY}
-    assert tagged, f"v{HEADER_LABEL}으로 표시된 룰이 하나도 없다"
-    assert tagged <= expand_ids(HISTORY_ENTRIES[HEADER_KEY])
-
-
 # ---- 룰 ID 참조 ----
 
 
 def _id_reference_sources():
-    yield RULES_MD
+    yield from BUNDLE_FILES
+    yield CHANGELOG_MD
     yield SKILL_DIR / "SKILL.md"
     yield from sorted((SKILL_DIR / "references").glob("*.md"))
     yield from sorted((SKILL_DIR / "evals").rglob("*.md"))
@@ -214,21 +234,16 @@ def _id_reference_sources():
 @pytest.mark.parametrize("src", sorted(set(_id_reference_sources())), ids=lambda p: str(p.relative_to(PLUGIN)))
 def test_referenced_rule_ids_exist(src):
     text = read(src)
-    if src == RULES_MD:
-        # 변경 이력은 삭제된 룰도 적는다. 삭제된 룰의 헤딩은 정의 자체라 참조로 세지 않는다.
-        body, history = text.split("## 변경 이력", 1)
-        body = "\n".join(l for l in body.splitlines() if not l.startswith("### R-"))
-        unknown = sorted((expand_ids(body) - LIVE) | (expand_ids(history) - set(DEFINED)))
-    elif EVALS_DIR in src.parents:
-        # evals는 과거 리포 상태(삭제 전 룰을 적용한 리포)를 재현하는 자료라 삭제된 ID도 적는다
-        unknown = sorted(expand_ids(text) - set(DEFINED))
+    if src == CHANGELOG_MD or EVALS_DIR in src.parents:
+        # 변경 이력은 지운 룰도 적는다. evals는 과거 리포 상태(삭제 전 룰을 적용한 리포)를 재현하는 자료다.
+        unknown = sorted(expand_ids(text) - EVER)
     else:
         unknown = sorted(expand_ids(text) - LIVE)
     assert not unknown, f"정의되지 않은 룰 ID를 참조한다: {unknown}"
 
 
 def test_tool_dependency_table_names_existing_rules():
-    table = [l for l in RULES.split("## 목차")[0].splitlines() if l.strip().startswith("| ")]
+    table = [l for l in read(CATALOG_NOTES).splitlines() if l.strip().startswith("| ")]
     assert len(table) >= 3, "도구 의존 표를 찾지 못했다"
     referenced = expand_ids("\n".join(table))
     assert referenced, "도구 의존 표에서 룰 ID를 하나도 찾지 못했다"
@@ -242,45 +257,26 @@ def test_expand_ids_handles_grouped_notation():
     assert expand_ids("R-BASE-01～03·08") == {"R-BASE-01", "R-BASE-02", "R-BASE-03", "R-BASE-08"}
 
 
-def test_deleted_rule_body_is_only_tombstone_and_reason():
-    """`(vN 삭제)` 룰의 블록에는 헤딩, '- 룰: 삭제됨.', '- 이유:' 세 줄만 둔다."""
-    lines = RULES.split("## 변경 이력")[0].splitlines()
-    for i, line in enumerate(lines):
-        m = HEADING.match(line)
-        if not (m and m.group("id") in DELETED):
-            continue
-        body = []
-        for nxt in lines[i + 1 :]:
-            if nxt.startswith(("### R-", "## ", "---")):
-                break
-            if nxt.strip():
-                body.append(nxt)
-        rid = m.group("id")
-        assert len(body) == 2 and body[0].startswith("- 룰: 삭제됨.") and body[1].startswith("- 이유:"), (
-            f"삭제된 {rid}의 본문은 '- 룰: 삭제됨.'과 '- 이유:' 두 줄뿐이어야 한다: {body}"
-        )
+def test_deleted_rules_live_only_in_the_changelog_table():
+    """지운 룰은 묶음에 헤딩도 본문도 남기지 않는다. 마이그레이션이 이 표로 리포에 복사된 옛 룰을 찾는다."""
+    assert DELETED, "CHANGELOG.md의 지운 룰 표를 읽지 못했다"
+    assert not DELETED & set(DEFINED), f"지운 룰이 묶음에 남아 있다: {sorted(DELETED & set(DEFINED))}"
+    for rid, (ver, reason) in DELETED_ROWS.items():
+        assert vkey(ver) in HISTORY_ENTRIES, f"{rid}를 지운 v{ver}이 변경 이력에 없다"
+        assert rid in expand_ids(HISTORY_ENTRIES[vkey(ver)]), f"변경 이력 v{ver}에 {rid} 언급이 없다"
+        assert reason.strip(), f"{rid}에 지운 사유가 없다"
 
 
 @pytest.mark.parametrize("src", sorted(set(_id_reference_sources())), ids=lambda p: str(p.relative_to(PLUGIN)))
 def test_deleted_rule_ids_are_not_referenced_by_live_text(src):
-    """삭제된 룰 ID를 가리키는 곳이 있으면 리포에 없는 룰을 참조하게 된다(변경 이력과 그 룰 자신의 블록은 제외)."""
-    if EVALS_DIR in src.parents:
-        return  # 과거 리포 상태를 재현하는 자료라 삭제된 룰을 일부러 적는다
-    text = read(src)
-    if src == RULES_MD:
-        text = text.split("## 변경 이력")[0]
+    """지운 룰 ID를 가리키는 곳이 있으면 없는 룰을 참조하게 된다(변경 이력은 제외)."""
+    if EVALS_DIR in src.parents or src == CHANGELOG_MD:
+        return  # evals는 과거 리포 상태를 재현하는 자료라 지운 룰을 일부러 적는다
     refs = defaultdict(list)
-    current = None
-    for line in text.splitlines():
-        if src == RULES_MD:
-            if m := HEADING.match(line):
-                current = m.group("id")
-            elif line.startswith("## "):
-                current = None
+    for line in read(src).splitlines():
         for rid in expand_ids(line) & DELETED:
-            if rid != current:
-                refs[rid].append(line.strip()[:60])
-    assert not refs, f"삭제된 룰을 참조하는 줄: {dict(refs)}"
+            refs[rid].append(line.strip()[:60])
+    assert not refs, f"지운 룰을 참조하는 줄: {dict(refs)}"
 
 
 # ---- 강조 표현과 하네스 강제 (v20) ----
@@ -292,10 +288,9 @@ BOLD_TERM_RULES = {"R-ROLE-05", "R-ORCA-16"}
 
 
 def _rule_sentences() -> dict[str, str]:
-    """룰마다 리포에 복사되는 부분('- 룰:'부터 '- 이유:' 앞까지). 삭제된 룰은 뺀다."""
+    """룰마다 지시가 적힌 부분('- 룰:'부터 '- 이유:' 앞까지)."""
     out = {}
-    body = RULES.split("## 변경 이력")[0]
-    for block in re.split(r"^(?=### R-)", body, flags=re.M)[1:]:
+    for block in re.split(r"^(?=### R-)", RULES, flags=re.M)[1:]:
         rid = block.split()[1]
         m = re.search(r"^- 룰:.*?(?=^- 이유:)", block, re.M | re.S)
         if m and rid in LIVE:
@@ -457,7 +452,7 @@ def test_runtime_evidence_rule_survives_without_browser_rule():
     """R-BASE-05는 [personal]이라 빠지는 리포가 있다. 태그 없는 R-TEST-13이 그 룰에만 기대면 참조가 끊긴다."""
     assert not _heading_of("R-TEST-13").group("tags")
     assert "R-BASE-05를 넣은 리포에서는" in RULE_SENTENCES["R-TEST-13"]
-    table = [l for l in RULES.split("## 목차")[0].splitlines() if l.startswith("  | `ego-browser`")]
+    table = [l for l in read(CATALOG_NOTES).splitlines() if l.startswith("  | `ego-browser`")]
     assert len(table) == 1 and "R-TEST-13" in table[0], "도구 의존 표의 ego-browser 행에 R-TEST-13이 없다"
 
 
@@ -480,12 +475,7 @@ def test_workaround_comment_rule_keeps_untouched_and_touched_legacy_comments():
 
 
 def _rules_added_after(version: int) -> set[str]:
-    return {
-        m.group("id")
-        for m in _rule_headings()
-        if m.group("id") in LIVE
-        and vkey(m.group("added") or (m.group("ver") if m.group("kind") == "추가" else 0)) > (version, 0)
-    }
+    return {rid for rid in LIVE if ADDED_IN.get(rid, (1, 0)) > (version, 0)}
 
 
 EVAL_NEW_RULE_LISTS = [
@@ -618,7 +608,14 @@ def test_layout_default_structure_covers_every_rule():
 
 @pytest.mark.parametrize(
     "doc",
-    [RULES_MD, SKILL_DIR / "SKILL.md", SKILL_DIR / "references" / "layout.md", *sorted(PLUGIN.glob("README*.md"))],
+    [
+        *BUNDLE_FILES,
+        CHANGELOG_MD,
+        CATALOG_NOTES,
+        SKILL_DIR / "SKILL.md",
+        SKILL_DIR / "references" / "layout.md",
+        *sorted(PLUGIN.glob("README*.md")),
+    ],
     ids=lambda p: p.name,
 )
 def test_no_ascii_tilde_outside_code(doc):
