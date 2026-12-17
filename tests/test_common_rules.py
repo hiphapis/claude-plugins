@@ -23,16 +23,31 @@ HEADING = re.compile(
     r"^### (?P<id>R-(?P<cat>[A-Z]+)-(?P<num>\d{2})) (?P<title>.+?) (?P<stars>★{1,5})"
     r"(?P<tags>(?: \[[a-z]+\])*)"
     # 추가된 뒤 바뀐 룰은 추가 버전을 남긴다: (v9 추가, v21 변경)
-    r"(?: \((?:v(?P<added>\d+) 추가, (?=v\d+ 변경))?v(?P<ver>\d+) (?P<kind>변경|추가|삭제)\))?$"
+    r"(?: \((?:v(?P<added>\d+(?:\.\d+)?) 추가, (?=v[\d.]+ 변경))?v(?P<ver>\d+(?:\.\d+)?) (?P<kind>변경|추가|삭제)\))?$"
 )
 # R-ROLE-06~08·10·11, R-BASE-01～03·08 같은 묶음 표기도 개별 ID로 풀어낸다
 ID_GROUP = re.compile(r"R-([A-Z]+)-(\d{2})((?:[~～·]\d{2})*)")
 
-HEADER_VERSION = int(re.search(r"^- 버전: \*\*v(\d+)\*\*", RULES, re.M).group(1))
+
+
+def vkey(label) -> tuple[int, int]:
+    """버전 표기를 비교할 수 있는 값으로 바꾼다: "33" → (33, 0), "33.1" → (33, 1)."""
+    major, _, patch = str(label).partition(".")
+    return int(major), int(patch or 0)
+
+
+def vlabel(key: tuple[int, int]) -> str:
+    return f"{key[0]}.{key[1]}" if key[1] else str(key[0])
+
+
+# 카탈로그 버전은 vN 또는 vN.P다(v33.1부터 P가 생겼다). HEADER_VERSION은 N이고 플러그인 0.N.P의 가운데 숫자와 맞춘다.
+HEADER_LABEL = re.search(r"^- 버전: \*\*v(\d+(?:\.\d+)?)\*\*", RULES, re.M).group(1)
+HEADER_KEY = vkey(HEADER_LABEL)
+HEADER_VERSION = HEADER_KEY[0]
 HISTORY = RULES.split("## 변경 이력", 1)[1]
 HISTORY_ENTRIES = {
-    int(m.group(1)): m.group(2)
-    for m in re.finditer(r"^- v(\d+) \([\d-]+\): (.*)$", HISTORY, re.M)
+    vkey(m.group(1)): m.group(2)
+    for m in re.finditer(r"^- v(\d+(?:\.\d+)?) \([\d-]+\): (.*)$", HISTORY, re.M)
 }
 
 
@@ -110,7 +125,7 @@ def test_plugin_version_tracks_catalog_version():
     """관례: plugin.json 0.N.P ↔ rules.md vN. P는 카탈로그는 그대로 두고 플러그인만 내보낼 때 올린다(사용자 결정 2026-12-07)."""
     version = load_json(PLUGIN / ".claude-plugin" / "plugin.json")["version"]
     assert re.fullmatch(rf"0\.{HEADER_VERSION}\.\d+", version), (
-        f"rules.md는 v{HEADER_VERSION}인데 plugin.json은 {version}이다 — "
+        f"rules.md는 v{HEADER_LABEL}인데 plugin.json은 {version}이다 — "
         "한쪽만 올리면 설치된 플러그인이 갱신되지 않거나 적용 기록 버전이 어긋난다"
     )
 
@@ -119,7 +134,7 @@ def test_skill_description_starts_with_catalog_version():
     """사용자 결정(2026-12-07): `/common-rules` 자동완성 목록의 설명에서 버전이 바로 보이게 한다."""
     front = read(SKILL_DIR / "SKILL.md").split("---")[1]
     desc = next(line for line in front.splitlines() if line.startswith("description:"))
-    assert desc.startswith(f"description: (v{HEADER_VERSION}) "), "버전을 올릴 때 SKILL.md 설명 첫머리의 버전도 올린다"
+    assert desc.startswith(f"description: (v{HEADER_LABEL}) "), "버전을 올릴 때 SKILL.md 설명 첫머리의 버전도 올린다"
 
 
 @pytest.mark.parametrize("readme", sorted(PLUGIN.glob("README*.md")), ids=lambda p: p.name)
@@ -128,28 +143,31 @@ def test_readme_states_current_version(readme):
     text = read(readme)
     version = load_json(PLUGIN / ".claude-plugin" / "plugin.json")["version"]
     assert f"{version}**" in text, f"{readme.name}에 현재 버전 {version}이 없다"
-    assert f"v{HEADER_VERSION}," in text, f"{readme.name}에 룰 카탈로그 v{HEADER_VERSION} 표기가 없다"
+    assert f"v{HEADER_LABEL}," in text, f"{readme.name}에 룰 카탈로그 v{HEADER_LABEL} 표기가 없다"
 
 
 def test_history_is_complete_and_matches_header():
-    assert max(HISTORY_ENTRIES) == HEADER_VERSION, "변경 이력의 최신 버전이 머리 버전과 다르다"
-    assert sorted(HISTORY_ENTRIES) == list(range(1, HEADER_VERSION + 1)), "변경 이력에 빠진 버전이 있다"
+    assert max(HISTORY_ENTRIES) == HEADER_KEY, "변경 이력의 최신 버전이 머리 버전과 다르다"
+    majors = sorted(key[0] for key in HISTORY_ENTRIES if key[1] == 0)
+    assert majors == list(range(1, HEADER_VERSION + 1)), "변경 이력에 빠진 버전이 있다"
 
 
 @pytest.mark.parametrize(
     "m", [m for m in _rule_headings() if m.group("ver")], ids=lambda m: m.group("id")
 )
 def test_version_tag_is_backed_by_history(m):
-    ver = int(m.group("ver"))
-    assert ver <= HEADER_VERSION, f"{m.group('id')}의 (v{ver})가 현재 버전보다 크다"
+    label = m.group("ver")
+    ver = vkey(label)
+    assert ver <= HEADER_KEY, f"{m.group('id')}의 (v{label})가 현재 버전보다 크다"
     assert m.group("id") in expand_ids(HISTORY_ENTRIES[ver]), (
-        f"{m.group('id')}에 (v{ver} {m.group('kind')})가 붙었는데 변경 이력 v{ver}에 언급이 없다"
+        f"{m.group('id')}에 (v{label} {m.group('kind')})가 붙었는데 변경 이력 v{label}에 언급이 없다"
     )
     if m.group("added"):
-        added = int(m.group("added"))
-        assert added < ver, f"{m.group('id')}의 추가 버전 v{added}가 변경 버전 v{ver}보다 작지 않다"
+        added_label = m.group("added")
+        added = vkey(added_label)
+        assert added < ver, f"{m.group('id')}의 추가 버전 v{added_label}가 변경 버전 v{label}보다 작지 않다"
         assert m.group("id") in expand_ids(HISTORY_ENTRIES[added]), (
-            f"{m.group('id')}에 (v{added} 추가)가 붙었는데 변경 이력 v{added}에 언급이 없다"
+            f"{m.group('id')}에 (v{added_label} 추가)가 붙었는데 변경 이력 v{added_label}에 언급이 없다"
         )
 
 
@@ -169,17 +187,17 @@ def test_rules_added_after_v1_keep_their_added_version():
         rid = m.group("id")
         if rid not in added_in or rid in DELETED:
             continue
-        shown = int(m.group("added") or (m.group("ver") if m.group("kind") == "추가" else 0))
+        shown = vkey(m.group("added") or (m.group("ver") if m.group("kind") == "추가" else 0))
         assert shown == added_in[rid], (
-            f"{rid}는 v{added_in[rid]}에서 추가됐는데 제목에 추가 버전이 없거나 다르다"
+            f"{rid}는 v{vlabel(added_in[rid])}에서 추가됐는데 제목에 추가 버전이 없거나 다르다"
         )
 
 
 def test_current_version_has_tagged_rules():
     """버전을 올렸으면 바뀐 룰에 (vN …) 표시가 있어야 재적용 때 대조 대상이 된다."""
-    tagged = {m.group("id") for m in _rule_headings() if m.group("ver") == str(HEADER_VERSION)}
-    assert tagged, f"v{HEADER_VERSION}으로 표시된 룰이 하나도 없다"
-    assert tagged <= expand_ids(HISTORY_ENTRIES[HEADER_VERSION])
+    tagged = {m.group("id") for m in _rule_headings() if m.group("ver") and vkey(m.group("ver")) == HEADER_KEY}
+    assert tagged, f"v{HEADER_LABEL}으로 표시된 룰이 하나도 없다"
+    assert tagged <= expand_ids(HISTORY_ENTRIES[HEADER_KEY])
 
 
 # ---- 룰 ID 참조 ----
@@ -356,8 +374,8 @@ def test_review_subagent_model_is_pinned_in_one_place():
 def test_noop_eval_case_records_current_version():
     """'현재 버전에서 다시 실행하면 바꿀 것이 없다'를 보는 케이스는 적용 기록이 현재 버전이어야 성립한다."""
     record = read(EVALS_DIR / "reapply-current-version-noop" / "files" / "AGENTS.md")
-    assert f"- 버전: common-rules v{HEADER_VERSION} (" in record, (
-        f"버전을 v{HEADER_VERSION}로 올렸으면 이 케이스의 적용 기록 버전도 함께 올린다"
+    assert f"- 버전: common-rules v{HEADER_LABEL} (" in record, (
+        f"버전을 v{HEADER_LABEL}로 올렸으면 이 케이스의 적용 기록 버전도 함께 올린다"
     )
     assert "미결정" not in record, "미결정 줄이 있으면 다시 판정할 것이 생겨 no-op이 아니다"
     grader = read(EVALS_DIR / "reapply-current-version-noop" / "graders" / "08-record-version-line-kept.md")
@@ -466,7 +484,7 @@ def _rules_added_after(version: int) -> set[str]:
         m.group("id")
         for m in _rule_headings()
         if m.group("id") in LIVE
-        and int(m.group("added") or (m.group("ver") if m.group("kind") == "추가" else 0)) > version
+        and vkey(m.group("added") or (m.group("ver") if m.group("kind") == "추가" else 0)) > (version, 0)
     }
 
 
