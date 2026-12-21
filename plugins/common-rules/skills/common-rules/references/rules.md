@@ -17,6 +17,6 @@
   | `gh` CLI | `command -v gh` | `brew install gh` → 사용자가 `gh auth login` | `[gh]` 룰 |
   | worktree-teardown 플러그인 | 세션 스킬 목록에 `worktree-teardown:worktree-teardown` | `claude plugin install worktree-teardown@hiphapis` → 세션 재시작. 0.3.0 이상이어야 한다(삭제 명령에 `--delete-branch` 포함, R-ORCA-12). 낮으면 `claude plugin update worktree-teardown@hiphapis` | R-ORCA-12, R-ISSUE-07(감사 부분) |
   | oh-my-claudecode `ccg` | 세션 스킬 목록에 `oh-my-claudecode:ccg`, `command -v codex`·`command -v gemini` | `claude plugin install oh-my-claudecode --marketplace Yeachan-Heo/oh-my-claudecode` → 세션 재시작. Codex·Gemini CLI는 안내만 | R-ROLE-09 |
-  | `ego-browser` 스킬 | 세션 스킬 목록에 `ego-browser` | 안내만: ego 앱이 함께 설치함 | R-BASE-05, R-TEST-13(R-BASE-05를 넣은 리포의 화면 확인) |
+  | `ego-browser` 스킬 | 세션 스킬 목록에 `ego-browser` | 안내만: ego 앱이 함께 설치함 | R-BASE-05, R-TEST-13(R-BASE-05를 끄지 않은 리포의 화면 확인) |
   | humanize-korean 플러그인 | 세션 스킬 목록에 `humanize-korean:humanize-korean` | `claude plugin install humanize-korean --marketplace epoko77-ai/im-not-ai` → 세션 재시작 | R-DOC-07 |
 - R-ROLE-04의 모델·effort는 리포가 채울 값이 아니라 의도적으로 내장한 현재값이다. 바뀌면 `rules/30-dispatch.md`의 R-ROLE-04만 고치고 버전을 올린다.

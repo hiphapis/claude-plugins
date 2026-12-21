@@ -21,16 +21,23 @@ CHANGELOG_MD = PLUGIN / "CHANGELOG.md"
 CATALOG_NOTES = SKILL_DIR / "references" / "rules.md"
 ALWAYS = "00-always.md"
 BUNDLE_LIMIT = 9000  # 훅 출력 상한 10,000자에서 여유를 둔 값. 묶음 하나가 넘으면 나눈다.
+RELATED_HEADING = "## 다른 묶음의 관련 룰"
 
 
 def _load_bundle(path) -> tuple[dict[str, str], str]:
-    """묶음 파일의 머리(`키: 값` 줄)와 본문. 훅이 표준 라이브러리만으로 읽으므로 YAML 문법에 기대지 않는다."""
+    """묶음 파일의 머리(`키: 값` 줄)와 룰 본문. 훅이 표준 라이브러리만으로 읽으므로 YAML 문법에 기대지 않는다.
+    끝의 「다른 묶음의 관련 룰」 절은 룰이 아니므로 본문에서 떼어 RELATED에 따로 둔다."""
     text = read(path)
     assert text.startswith("---\n"), f"{path.name}이 머리(---)로 시작하지 않는다"
     head, sep, body = text[4:].partition("\n---\n")
     assert sep, f"{path.name}의 머리가 닫히지 않았다"
     meta = dict(line.split(": ", 1) for line in head.splitlines())
-    return meta, body
+    body, _, related = body.partition("\n" + RELATED_HEADING + "\n")
+    RELATED[path.name] = related.strip()
+    return meta, body.rstrip("\n") + "\n"
+
+
+RELATED: dict[str, str] = {}
 
 
 BUNDLE_FILES = sorted(RULES_DIR.glob("*.md"))
@@ -183,6 +190,29 @@ def test_bundle_names_are_unique():
 def test_bundle_stays_under_size_limit(path):
     size = len(read(path))
     assert size <= BUNDLE_LIMIT, f"{path.name}이 {size}자다 — {BUNDLE_LIMIT}자를 넘으면 묶음을 나눈다"
+
+
+def test_related_section_points_at_rules_in_other_bundles():
+    """묶음 끝의 「다른 묶음의 관련 룰」은 그 시점에 함께 걸리는 다른 묶음의 룰을 ID와 묶음 이름으로 가리킨다.
+    룰이 묶음을 옮기거나 지워지면 이 줄이 틀린 곳을 가리키게 된다."""
+    home = {rid: meta["bundle"] for name, (meta, _) in BUNDLES.items() for rid in _ids_in(name)}
+    assert not RELATED[ALWAYS], "상시 묶음은 훅이 룰 단위로 넣으므로 룰 밖의 절이 세션에 닿지 않는다"
+    for name, text in RELATED.items():
+        if not text:
+            continue
+        own = BUNDLES[name][0]["bundle"]
+        bullets = [l for l in text.splitlines() if l.startswith("- ")]
+        assert bullets and text.splitlines()[0].startswith("이 묶음을 여는 때에"), f"{name}: 절의 첫 줄은 읽는 법이다"
+        groups = re.findall(r"((?:R-[A-Z]+-\d+·)*R-[A-Z]+-\d+)(?:, |\()`([a-z-]+)`\)", "\n".join(bullets))
+        pointers = [(rid, bundle) for ids, bundle in groups for rid in ids.split("·")]
+        assert pointers, f"{name}: 가리키는 룰이 없다"
+        for line in bullets:
+            for rid in re.findall(r"R-[A-Z]+-\d+", line.split(": ", 1)[1] if ": " in line else line):
+                assert any(rid == p[0] for p in pointers), f"{name}: {rid}에 묶음 이름이 붙지 않았다"
+        for rid, bundle in pointers:
+            assert rid in home, f"{name}: 없는 룰 {rid}"
+            assert home[rid] == bundle, f"{name}: {rid}는 `{home[rid]}`에 있는데 `{bundle}`이라고 적혔다"
+            assert bundle != own, f"{name}: {rid}는 이 묶음에 있다"
 
 
 # ---- 버전 규약 ----
@@ -404,10 +434,11 @@ def test_design_constraint_rule_leaves_the_decision_to_the_user():
 
 
 def test_design_constraint_rule_applies_without_doc_vault():
-    """사용자 결정(2026-12-02): [vault] 태그를 달지 않고, ADR이 없는 리포에서는 규칙 문서에 적는다."""
+    """사용자 결정(2026-12-02): [vault] 태그를 달지 않고, ADR이 없는 리포에서는 규칙 문서에 적는다.
+    규칙 문서가 없는 리포에서 어디에 적는지는 R-BASE-08이 정한다."""
     assert not _heading_of("R-TEST-12").group("tags")
     text = RULE_SENTENCES["R-TEST-12"]
-    assert "ADR을 쓰지 않는 리포에서는 규칙 문서에 적는다" in text
+    assert "ADR을 쓰지 않는 리포에서는 프로젝트의 규칙 문서에 적는다(R-BASE-08)" in text
     assert "함정 절이 없는 리포에서는" in text, "함정 절이 없으면 첫 발생과 거절 결정을 적을 곳이 없다"
 
 
@@ -451,9 +482,57 @@ def test_runtime_evidence_files_stay_outside_the_worktree():
 def test_runtime_evidence_rule_survives_without_browser_rule():
     """R-BASE-05는 [personal]이라 빠지는 리포가 있다. 태그 없는 R-TEST-13이 그 룰에만 기대면 참조가 끊긴다."""
     assert not _heading_of("R-TEST-13").group("tags")
-    assert "R-BASE-05를 넣은 리포에서는" in RULE_SENTENCES["R-TEST-13"]
+    assert "R-BASE-05를 끄지 않은 리포에서는" in RULE_SENTENCES["R-TEST-13"]
     table = [l for l in read(CATALOG_NOTES).splitlines() if l.startswith("  | `ego-browser`")]
     assert len(table) == 1 and "R-TEST-13" in table[0], "도구 의존 표의 ego-browser 행에 R-TEST-13이 없다"
+
+
+# ---- 플러그인이 세션마다 넣는 룰 (리포에 복사하지 않는다) ----
+
+
+def test_project_rules_come_before_common_rules():
+    """원칙: 프로젝트가 직접 정한 것이 1순위다. 일부만 겹칠 때와 판단이 서지 않을 때가 빠지면 에이전트가 추측한다."""
+    text = RULE_SENTENCES["R-BASE-08"]
+    assert "스킬 본문이나 공통 룰이 프로젝트 규칙" in text and "`CLAUDE.md`" in text
+    assert "프로젝트 규칙이 정한 것은 프로젝트 규칙을 따르고, 프로젝트 규칙이 말하지 않은 것은 공통 룰을 따른다" in text
+    assert "판단이 서지 않으면 묻는다(R-BASE-01)" in text
+    assert "공통 룰에 적힌 `main`은 그 리포의 기본 브랜치로 읽는다" in text, "룰 문장의 main을 글자 그대로 따를지 정해지지 않는다"
+    order = [text.index(w) for w in ("프로젝트 문서에서 찾고", "리포의 설정과 코드에서 확인하고", "그래도 알 수 없으면 묻는다")]
+    assert order == sorted(order), "리포마다 다른 값을 찾는 순서가 뒤집혔다"
+    order = [text.index(w) for w in ("그 리포의 규칙 문서에 적는다", "규칙 문서가 여럿이면", "규칙 문서가 없으면 진입 파일", "진입 파일도 없거나")]
+    assert order == sorted(order), "결정을 적는 자리의 순서가 뒤집혔다"
+
+
+def test_rules_do_not_assume_they_were_copied_into_the_repo():
+    """룰은 플러그인이 세션에 넣는다. 리포 문서에 룰을 복사했을 때만 뜻이 통하는 말이 남으면 가리키는 것이 없다."""
+    for rid, text in RULE_SENTENCES.items():
+        for phrase in ("적용 기록", "넣은 리포", "이 카탈로그", "이 룰을 적은 규칙 문서"):
+            assert phrase not in text, f"{rid}: 「{phrase}」"
+    assert "R-ROLE-12" not in RULE_SENTENCES["R-DOC-01"], "역할 판별은 플러그인이 넣으므로 진입 파일에 두라고 하지 않는다"
+    for rid in ("R-GIT-11", "R-ORCA-16", "R-TEST-12"):
+        assert "프로젝트의 규칙 문서에 적" in RULE_SENTENCES[rid] and "R-BASE-08" in RULE_SENTENCES[rid], (
+            f"{rid}: 결정을 적는 자리는 R-BASE-08이 정한다"
+        )
+
+
+def test_orchestrator_model_defaults_to_opus_with_four_conditions():
+    """사용자 결정(2026-12-17): 오케스트레이터 세션은 기본 Opus, 어려운 일만 Fable. 애매할 때 위로 보내면 기준이 사라진다."""
+    text = RULE_SENTENCES["R-ROLE-04"]
+    line = next(l for l in text.splitlines() if "권장 현재값은" in l)
+    assert "권장 현재값은 `claude-opus-5-5`이고" in line and "하나라도 해당하는 일은 `claude-fable-5-2`다" in line
+    assert all(mark in line for mark in "①②③④") and "⑤" not in line
+    assert "자기 세션의 모델을 바꾸지 않는다" in line
+    assert "애매하면 `claude-opus-5-5`로 띄운다. ③도 같다" in text, "고위험 영역인지 애매할 때 리뷰 등급의 기준과 갈린다"
+    assert "시작할 때부터 해당했어도" in text and "맡은 일 하나에 한 번만 알린다" in text
+    assert "사용자가 모델을 말했으면 그 모델로 띄우고" in text
+    assert "고른 모델과 이유를 한 줄 적는다" in text and "effort는 지정하지 않는다" in text
+    assert "그 사실을 사용자에게 알리고 일은 이어서 한다" in text and "세션의 모델을 바꿀지는 사용자가 정한다" in text
+    assert "프로젝트의 규칙 문서가 이 값을 따로 정했으면 그 값을 쓴다(R-BASE-08)" in text
+
+
+def test_spec_header_carries_the_rule_version():
+    """오케스트레이터와 워커의 세션이 다른 버전의 룰을 받을 수 있다. 스펙에 버전이 없으면 어긋남이 드러나지 않는다."""
+    assert "오케스트레이터가 받은 공통 룰의 버전(「공통 룰 안내」 첫 줄의 `공통 룰 vN`)" in RULE_SENTENCES["R-SPEC-01"]
 
 
 def test_workaround_comments_are_limited_to_external_causes():

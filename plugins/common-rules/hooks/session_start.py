@@ -41,6 +41,9 @@ KNOWN_TAGS = set(JUDGED_TAGS + ALWAYS_ON_TAGS + MARK_TAGS)
 
 HEADING = re.compile(r"^### (R-[A-Z]+-\d{2}) (.+?) (★{1,5})((?: \[[a-z]+\])*)$")
 RULE_ID = re.compile(r"R-([A-Z]+)-(\d{2})")
+# 묶음 파일 끝에 둘 수 있는 절. 그 시점에 함께 봐야 하는데 다른 묶음에 있는 룰을 가리킨다.
+# 룰이 아니므로 마지막 룰의 본문에 붙지 않게 떼어 낸다. 에이전트는 묶음 파일을 읽을 때 이 절을 본다.
+RELATED_HEADING = "## 다른 묶음의 관련 룰"
 LOG_FILE = "common-rules-log.md"
 LOG_SECTION = re.compile(r"^## 공통 룰 적용 기록", re.M)
 ENTRY_FILES = ("AGENTS.md", "CLAUDE.md")
@@ -82,6 +85,7 @@ def load_bundle(path: Path) -> dict:
         if not colon:
             raise ValueError(f"{path.name}의 머리에 `키: 값` 꼴이 아닌 줄이 있다: {line}")
         meta[key] = value.strip()
+    body, _, related = body.partition("\n" + RELATED_HEADING + "\n")
     rules = []
     for block in re.split(r"^(?=### )", body, flags=re.M):
         if not block.strip():
@@ -97,7 +101,7 @@ def load_bundle(path: Path) -> dict:
         rules.append({"id": m.group(1), "title": m.group(2), "tags": tags, "text": block.strip()})
     if not rules:
         raise ValueError(f"{path.name}에 룰이 없다")
-    return {"file": path.name, "meta": meta, "rules": rules}
+    return {"file": path.name, "meta": meta, "rules": rules, "related": related.strip()}
 
 
 def load_catalog() -> dict:
@@ -114,6 +118,9 @@ def load_catalog() -> dict:
     for b in on_demand:
         if not b["meta"].get("bundle") or not b["meta"].get("when"):
             raise ValueError(f"{b['file']}의 머리에 bundle이나 when이 없다")
+    if always["related"]:
+        # 상시 룰은 훅이 룰 단위로 골라 내므로 룰 밖의 글이 세션에 닿지 않는다
+        raise ValueError(f"{ALWAYS_FILE}에는 「{RELATED_HEADING[3:]}」 절을 둘 수 없다")
     ids = [r["id"] for b in bundles for r in b["rules"]]
     dupes = sorted({i for i in ids if ids.count(i) > 1})
     if dupes:
@@ -438,6 +445,12 @@ def build_index(catalog, res) -> str:
         )
     if not excluded:
         lines.append("- 이 리포에서 끄거나 빠진 룰은 없다.")
+    else:
+        # 사용자 결정(2026-12-21): 끈 룰을 다른 룰이 단계로 가리키면 건너뛰고 보고에 적는다
+        lines.append(
+            "- 다른 룰이 위의 따르지 않는 룰을 절차의 한 단계로 가리키면 그 단계는 건너뛰고, "
+            "건너뛴 것을 완료 보고(워커는 `worker_done`)에 적는다."
+        )
     shown = []
     for bundle in catalog["bundles"]:
         rules = [r for r in bundle["rules"] if r["id"] not in excluded]
@@ -447,7 +460,7 @@ def build_index(catalog, res) -> str:
         "",
         "## 묶음을 여는 방법",
         "",
-        "상시 룰이 아닌 룰은 아래 폴더에 묶음 파일로 있다. 아래 표의 「여는 때」에 해당하면 그 일을 하기 전에 그 묶음 파일을 읽는다. "
+        "상시 룰이 아닌 룰은 아래 폴더에 묶음 파일로 있다. 아래 표의 「여는 때」에 해당하면 그 일을 하기 전에 그 묶음 파일을 읽는다. 한 줄 수정처럼 작은 요청도 같다. "
         "룰 하나만 필요하면 그 룰만 찾아 읽어도 된다. 읽기가 실패하면 사용자에게 알린다. "
         "컨텍스트가 요약되면 읽어 둔 묶음은 대화에서 사라진다. 여는 때에 다시 해당하면 다시 읽는다.",
         "",
@@ -462,8 +475,9 @@ def build_index(catalog, res) -> str:
         "",
         "## 버전이 어긋났을 때",
         "",
-        "- 워커: 스펙에 적힌 공통 룰 버전이 이 안내의 버전과 다르면 일은 계속하고, 완료 보고에 두 버전을 적는다.",
-        "- 오케스트레이터: 워커의 보고에서 버전이 어긋난 것을 보면 사용자에게 알린다. 세션을 새로 띄울지는 사용자가 정한다.",
+        "- 워커: 받은 프롬프트 첫머리(스펙 머리말, R-SPEC-01)에 적힌 공통 룰 버전이 이 안내의 버전과 다르면 일은 계속하고, "
+        "`worker_done`에 두 버전을 적는다. 버전이 적혀 있지 않으면 아무것도 하지 않는다.",
+        "- 오케스트레이터: `worker_done`에 버전이 다르다고 적혀 있으면 사용자에게 알린다. 세션을 새로 띄울지는 사용자가 정한다.",
         "",
         "## 묶음별 룰",
     ]

@@ -210,8 +210,13 @@ def test_index_states_versions_and_what_to_do_on_mismatch(make_repo, home):
     version = load_json(PLUGIN / ".claude-plugin" / "plugin.json")["version"]
     assert f"(공통 룰 v{CATALOG['version']}, 플러그인 {version})" in index.splitlines()[0]
     assert f"공통 룰 v{CATALOG['version']}" in context("always", make_repo(), home).splitlines()[0]
-    assert "워커: 스펙에 적힌 공통 룰 버전이 이 안내의 버전과 다르면 일은 계속하고, 완료 보고에 두 버전을 적는다" in index
-    assert "오케스트레이터: 워커의 보고에서 버전이 어긋난 것을 보면 사용자에게 알린다" in index
+    # 스펙에 버전을 적게 하는 룰(R-SPEC-01)과 같은 말을 써야 워커가 무엇을 견줄지 안다
+    assert "워커: 받은 프롬프트 첫머리(스펙 머리말, R-SPEC-01)에 적힌 공통 룰 버전이 이 안내의 버전과 다르면 일은 계속하고, `worker_done`에 두 버전을 적는다" in index
+    assert "버전이 적혀 있지 않으면 아무것도 하지 않는다" in index
+    assert "한 줄 수정처럼 작은 요청도 같다" in index, "작은 요청에서 묶음을 열지 않고 바로 고친다(sonnet으로 확인)"
+    assert "오케스트레이터: `worker_done`에 버전이 다르다고 적혀 있으면 사용자에게 알린다" in index
+    spec = CATALOG["rules"]["R-SPEC-01"]["text"]
+    assert "「공통 룰 안내」 첫 줄의 `공통 룰 vN`" in spec, "안내의 첫 줄이 스펙에 적을 버전의 출처다"
 
 
 def test_index_names_the_bundle_folder_and_every_bundle_file(make_repo, home):
@@ -265,6 +270,17 @@ def test_missing_config_means_rules_are_on(make_repo, home):
     assert not (home / ".claude").exists()
     assert heading_ids(context("always", repo, home)) == ALWAYS_IDS
     assert "이 리포에서 끄거나 빠진 룰은 없다" in context("index", repo, home)
+    assert "절차의 한 단계로 가리키면" not in context("index", repo, home)
+
+
+def test_index_says_what_to_do_with_steps_that_point_at_skipped_rules(make_repo, home):
+    """사용자 결정(2026-12-21): 끈 룰을 다른 룰이 단계로 가리키면(R-ORCA-12를 끈 리포의 teardown 감사 등)
+    건너뛰고 보고에 적는다. 이 줄이 없으면 건너뛸지, 감사 없이 지울지 에이전트가 추측한다."""
+    repo = make_repo()
+    write_config(home, {"default": {"skip": ["R-ORCA-12"]}})
+    index = context("index", repo, home)
+    assert "그 단계는 건너뛰고, 건너뛴 것을 완료 보고(워커는 `worker_done`)에 적는다" in index
+    assert index.index("이 리포에서 끈 룰") < index.index("절차의 한 단계로 가리키면") < index.index("## 묶음을 여는 방법")
 
 
 BAD_CONFIGS = {
@@ -650,6 +666,19 @@ def test_git_calls_share_one_time_budget(monkeypatch, tmp_path):
     monkeypatch.setattr(hook, "GIT_BUDGET_SECONDS", 0.0)
     with pytest.raises(RuntimeError, match="제한 시간"):
         hook.git(["rev-parse", "--is-inside-work-tree"], tmp_path)
+
+
+def test_related_section_is_not_part_of_the_last_rule(tmp_path, make_repo, home):
+    """묶음 끝의 「다른 묶음의 관련 룰」 절이 마지막 룰의 본문에 붙으면, 그 룰을 끈 리포에서 절이 함께 사라진다."""
+    copy = tmp_path / "plugin"
+    shutil.copytree(PLUGIN, copy)
+    path = copy / "rules" / "00-always.md"
+    path.write_text(read(path).rstrip("\n") + "\n\n## 다른 묶음의 관련 룰\n\n- 예: R-GIT-01(`commit`)\n", encoding="utf-8")
+    _, _, spec = run_hook("always", make_repo(), home, script=copy / "hooks" / "session_start.py")
+    assert "불러오지 못했다" in spec["additionalContext"] and "절을 둘 수 없다" in spec["additionalContext"]
+    for bundle in CATALOG["bundles"]:
+        last = bundle["rules"][-1]["text"]
+        assert "## " not in last.replace("### ", ""), f"{bundle['file']}의 마지막 룰에 룰이 아닌 절이 붙었다"
 
 
 def test_copied_plugin_points_at_its_own_rules_folder(tmp_path, make_repo, home):
