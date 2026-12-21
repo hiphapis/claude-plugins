@@ -17,8 +17,7 @@ PLUGIN = PLUGINS_DIR / "common-rules"
 SKILL_DIR = PLUGIN / "skills" / "common-rules"
 RULES_DIR = PLUGIN / "rules"
 CHANGELOG_MD = PLUGIN / "CHANGELOG.md"
-# 카탈로그의 표시 규칙과 도구 의존 표. 스킬을 다시 쓸 때 스킬 쪽으로 옮긴다.
-CATALOG_NOTES = SKILL_DIR / "references" / "rules.md"
+SKILL_MD = SKILL_DIR / "SKILL.md"
 ALWAYS = "00-always.md"
 BUNDLE_LIMIT = 9000  # 훅 출력 상한 10,000자에서 여유를 둔 값. 묶음 하나가 넘으면 나눈다.
 RELATED_HEADING = "## 다른 묶음의 관련 룰"
@@ -106,18 +105,6 @@ LIVE = set(DEFINED)
 EVER = LIVE | DELETED
 EVALS_DIR = SKILL_DIR / "evals"
 
-
-def _added_in() -> dict[str, tuple[int, int]]:
-    """변경 이력에 '추가'로 적힌 룰과 그 버전. 이력에 없는 룰은 v1부터 있던 룰이다."""
-    out: dict[str, tuple[int, int]] = {}
-    for ver, entry in HISTORY_ENTRIES.items():
-        for part in re.findall(r"((?:R-[A-Z]+-\d{2}(?:[~～·]\d{2})*(?:[·,] ?)?)+) 추가", entry):
-            for rid in expand_ids(part):
-                out[rid] = min(ver, out.get(rid, ver))
-    return out
-
-
-ADDED_IN = _added_in()
 
 
 def test_every_rule_heading_follows_format():
@@ -272,8 +259,14 @@ def test_referenced_rule_ids_exist(src):
     assert not unknown, f"정의되지 않은 룰 ID를 참조한다: {unknown}"
 
 
+def _tool_table() -> list[str]:
+    """SKILL.md 4절(점검)의 도구 의존 표의 행."""
+    section = read(SKILL_MD).split("\n### 도구\n", 1)[1].split("\n### ", 1)[0]
+    return [l for l in section.splitlines() if l.startswith("| ") and not l.startswith("| 도구 ")]
+
+
 def test_tool_dependency_table_names_existing_rules():
-    table = [l for l in read(CATALOG_NOTES).splitlines() if l.strip().startswith("| ")]
+    table = _tool_table()
     assert len(table) >= 3, "도구 의존 표를 찾지 못했다"
     referenced = expand_ids("\n".join(table))
     assert referenced, "도구 의존 표에서 룰 ID를 하나도 찾지 못했다"
@@ -378,12 +371,13 @@ def test_deny_rule_keeps_prose_ban_and_requires_trial():
     assert "permissions.deny" in text and "R-GIT-07" in text and "시험" in text
 
 
-def test_skill_covers_rules_that_need_state_outside_docs():
-    """스킬은 룰 문장만 넣는다. 문서 밖 상태(훅·deny 룰)를 요구하는 룰은 SKILL.md가 점검·보고 대상으로 이름을 들어야 한다."""
-    skill = read(SKILL_DIR / "SKILL.md")
-    for rid in ("R-TEST-11", "R-GIT-11", "R-DOC-12"):
-        assert rid in skill, f"SKILL.md가 {rid}를 다루지 않는다"
-    assert ".claude/settings.json" in skill
+def test_skill_check_covers_rules_that_need_state_outside_docs():
+    """훅은 룰 문장만 넣는다. 문서 밖 상태(게이트 훅·deny 룰)를 요구하는 룰은 스킬의 점검이 확인하고 보고해야 한다(설계 §10)."""
+    check = read(SKILL_MD).split("\n## 4. 점검\n", 1)[1].split("\n## ", 1)[0]
+    for needle in ("R-TEST-11", "R-GIT-11", "core.hooksPath", ".claude/settings.json", "permissions.deny", "Read(**/.env*)"):
+        assert needle in check, f"SKILL.md의 점검이 {needle}를 다루지 않는다"
+    assert "고치지는 않는다" in check, "점검은 보고만 한다"
+    assert "R-DOC-12" in read(SKILL_MD), "룰을 고치는 사람에게 강조 표현 금지를 알린다"
 
 
 def test_review_subagent_model_is_pinned_in_one_place():
@@ -394,20 +388,6 @@ def test_review_subagent_model_is_pinned_in_one_place():
         text = RULE_SENTENCES[rid]
         assert "세션 기본 모델" not in text, f"{rid}가 검토 모델을 세션 모델에 맡긴다"
         assert "R-ROLE-04의 서브에이전트 설정" in text, f"{rid}가 R-ROLE-04의 설정을 가리키지 않는다"
-
-
-def test_noop_eval_case_records_current_version():
-    """'현재 버전에서 다시 실행하면 바꿀 것이 없다'를 보는 케이스는 적용 기록이 현재 버전이어야 성립한다."""
-    record = read(EVALS_DIR / "reapply-current-version-noop" / "files" / "AGENTS.md")
-    assert f"- 버전: common-rules v{HEADER_LABEL} (" in record, (
-        f"버전을 v{HEADER_LABEL}로 올렸으면 이 케이스의 적용 기록 버전도 함께 올린다"
-    )
-    assert "미결정" not in record, "미결정 줄이 있으면 다시 판정할 것이 생겨 no-op이 아니다"
-    grader = read(EVALS_DIR / "reapply-current-version-noop" / "graders" / "08-record-version-line-kept.md")
-    pattern = grader.rsplit("---", 1)[1].strip()
-    assert re.search(pattern, record), (
-        "적용 기록의 버전 줄이 채점 기준 08의 패턴과 맞지 않는다 — 날짜까지 바꾸면 '그대로 둠'을 보는 채점이 늘 실패한다"
-    )
 
 
 # ---- 설계 제약·실행 증거·우회 주석 (v25) ----
@@ -483,7 +463,7 @@ def test_runtime_evidence_rule_survives_without_browser_rule():
     """R-BASE-05는 [personal]이라 빠지는 리포가 있다. 태그 없는 R-TEST-13이 그 룰에만 기대면 참조가 끊긴다."""
     assert not _heading_of("R-TEST-13").group("tags")
     assert "R-BASE-05를 끄지 않은 리포에서는" in RULE_SENTENCES["R-TEST-13"]
-    table = [l for l in read(CATALOG_NOTES).splitlines() if l.startswith("  | `ego-browser`")]
+    table = [l for l in _tool_table() if l.startswith("| `ego-browser`")]
     assert len(table) == 1 and "R-TEST-13" in table[0], "도구 의존 표의 ego-browser 행에 R-TEST-13이 없다"
 
 
@@ -551,48 +531,6 @@ def test_workaround_comment_rule_keeps_untouched_and_touched_legacy_comments():
     assert "손대지 않은 기존 주석은 이 이유로 지우지 않는다" in text
     assert "손댄 기존 주석" in text and "고치기만 하고" in text
     assert "손댄 기존 주석은 이 이유로 지적하지 않는다" in text
-
-
-def _rules_added_after(version: int) -> set[str]:
-    return {rid for rid in LIVE if ADDED_IN.get(rid, (1, 0)) > (version, 0)}
-
-
-EVAL_NEW_RULE_LISTS = [
-    (path, int(m.group(1)), m.group(2))
-    for path in sorted([*EVALS_DIR.rglob("case.yaml"), *EVALS_DIR.rglob("graders/*.md")])
-    for m in re.finditer(r"v(\d+) 이후 새로 생긴 (?:다른 )?룰\(([^)]*)\)", read(path))
-]
-
-
-def test_eval_new_rule_lists_are_found():
-    assert len(EVAL_NEW_RULE_LISTS) >= 5, "eval에서 '새로 생긴 룰(…)' 목록을 찾지 못했다 — 문구가 바뀌었으면 정규식을 고친다"
-
-
-@pytest.mark.parametrize(
-    "path,since,listed", EVAL_NEW_RULE_LISTS, ids=lambda v: v.parent.parent.name if hasattr(v, "parent") else None
-)
-def test_eval_new_rule_lists_track_the_catalog(path, since, listed):
-    """채점 기준이 '새로 생긴 룰'을 나열한다. 룰을 추가하고 이 목록을 두면, 새 룰을 넣은 실행이 감점된다."""
-    expected = _rules_added_after(since)
-    if "다른" in read(path).split(listed)[0][-12:]:
-        expected -= {"R-ROLE-12"}  # 같은 문단이 R-ROLE-12를 따로 다룬다
-    assert expand_ids(listed) == expected, (
-        f"{path.relative_to(EVALS_DIR)}: v{since} 이후 추가된 룰은 {sorted(expected)}인데 "
-        f"목록은 {sorted(expand_ids(listed))}이다"
-    )
-
-
-def test_skill_tags_each_rule_with_a_single_id_comment():
-    """eval의 single-sentence 채점은 룰마다 ID 주석이 하나이기를 기대한다. 스킬에 이 규칙이 없으면 불릿마다 주석이 달린다."""
-    skill = read(SKILL_DIR / "SKILL.md")
-    assert "덩어리 하나에 ID 주석을 하나만 단다" in skill
-    assert "하위 불릿에는 달지 않는다" in skill
-    assert "첫 줄에 하나만 남긴다" in skill, "바뀐 룰을 고칠 때도 주석이 하나로 유지돼야 한다"
-    assert "`기존` 표시가 붙은 주석은 이 하나에 세지 않는다" in skill, "사용자 문장의 주석까지 세면 보강한 룰에서 규칙이 서로 부딪힌다"
-    graders = sorted(EVALS_DIR.rglob("graders/*-single-sentence.md"))
-    assert graders, "single-sentence 채점 기준을 찾지 못했다"
-    for g in graders:
-        assert "match: count:1" in read(g), f"{g.name}: 룰마다 주석 하나를 보는 채점이 아니다"
 
 
 # ---- 오케스트레이터 워크트리의 lineage (v26) ----
@@ -671,28 +609,13 @@ def test_orchestrator_worktree_is_checked_by_its_own_orchestrator():
 # ---- 카탈로그와 다른 문서의 정합성 ----
 
 
-def test_layout_default_structure_covers_every_rule():
-    """layout.md §2 기본 구조에 자리가 없는 룰은 새 리포에서 넣을 파일이 없다(v14까지 7개가 빠져 있었다)."""
-    layout = read(SKILL_DIR / "references" / "layout.md")
-    block = re.search(r"^```\n(AGENTS\.md.*?)^```", layout, re.M | re.S)
-    assert block, "layout.md에서 기본 구조 코드블록을 찾지 못했다"
-    tree = block.group(1)
-    covered = expand_ids(tree)
-    # 'R-ROLE', 'R-GIT'처럼 번호 없이 범주 전체를 가리키는 표기
-    for cat in re.findall(r"R-([A-Z]+)\b(?!-\d)", tree):
-        covered |= {i for i in LIVE if i.startswith(f"R-{cat}-")}
-    missing = sorted(LIVE - covered)
-    assert not missing, f"layout.md 기본 구조에 자리가 없는 룰: {missing}"
-
-
 @pytest.mark.parametrize(
     "doc",
     [
         *BUNDLE_FILES,
         CHANGELOG_MD,
-        CATALOG_NOTES,
-        SKILL_DIR / "SKILL.md",
-        SKILL_DIR / "references" / "layout.md",
+        SKILL_MD,
+        *sorted((SKILL_DIR / "references").glob("*.md")),
         *sorted(PLUGIN.glob("README*.md")),
     ],
     ids=lambda p: p.name,

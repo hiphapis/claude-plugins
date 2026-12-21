@@ -717,3 +717,106 @@ def test_hooks_json_wires_the_three_modes():
     # 출력 상한은 훅마다 따로 잰다. 상시 룰과 안내를 한 훅으로 합치면 10,000자를 넘는다.
     assert modes(start) == ["always", "index"] and modes(sub) == ["subagent"]
     assert set(modes(start) + modes(sub)) == set(hook.EVENTS)
+
+
+# ---- 스킬의 상태 보기 (status) ----
+# 훅이 아니라 `/common-rules`가 상태 보기와 설정에 쓴다. 설정에 적는 키가 훅이 구한 키와 다르면
+# 끈다고 적어도 룰이 꺼지지 않는다. 그래서 훅과 같은 함수로 판정하고, 훅이 아무것도 내지 않는
+# 경우(꺼 둔 리포, 옛 방식, 설정 오류)에도 키와 태그를 낸다.
+
+
+def run_status(home: Path, folder: Path | None = None, cwd: Path | None = None) -> tuple[int, dict]:
+    args = [sys.executable, str(HOOK), "status", *([] if folder is None else [str(folder)])]
+    r = subprocess.run(args, cwd=cwd or folder, env=_env(home), capture_output=True, timeout=30)
+    assert not r.stderr, r.stderr.decode("utf-8", "replace")
+    return r.returncode, json.loads(r.stdout.decode("utf-8"))
+
+
+def test_status_reports_the_same_key_and_exclusions_as_the_header(make_repo, home):
+    repo = make_repo(files={"README.md": "# r\n"})  # docs/ 없음 → [vault] 해당 없음
+    write_config(home, {"default": {"skip": ["R-ROLE-09"]}, "repos": {GITHUB: {"skip": ["R-GIT-02"]}}})
+    code, st = run_status(home, repo)
+    index = context("index", repo, home)
+    assert code == 0 and st["hook"] == "rules" and st["enabled"] is True
+    assert f"- 이 리포의 키: `{st['key']}`" in index
+    assert st["config"]["entry_key"] == GITHUB, "기존 항목은 파일에 적힌 그대로의 키로 찾아 고친다"
+    assert st["skip"] == {"default": ["R-ROLE-09"], "repo": ["R-GIT-02"]}
+    assert st["tags"]["vault"] == {"judged": False, "override": None, "value": False}
+    assert set(st["off_tags"]["vault"]) == VAULT_IDS - {"R-ROLE-09", "R-GIT-02"}
+    assert set(st["excluded"]) == {"R-ROLE-09", "R-GIT-02"} | VAULT_IDS
+    assert st["version"] == CATALOG["version"] and st["rules_dir"] == str(RULES_DIR)
+
+
+def test_status_still_shows_the_key_for_a_disabled_repo(make_repo, home):
+    repo = make_repo()
+    write_config(home, {"repos": {GITHUB: {"enabled": False}}})
+    code, st = run_status(home, repo)
+    assert code == 0 and silent("index", repo, home)
+    assert st["hook"] == "off" and st["enabled"] is False and st["enabled_from"] == "repo"
+    assert st["key"] == "github.com/someone/project"
+
+
+def test_status_shows_legacy_evidence(make_repo, home):
+    repo = make_repo(files={"docs/90-meta/common-rules-log.md": "기록\n", "AGENTS.md": "## 공통 룰 적용 기록\n"})
+    _, st = run_status(home, repo)
+    assert st["hook"] == "legacy" and st["legacy"] is True
+    assert st["legacy_evidence"] == ["docs/90-meta/common-rules-log.md", "AGENTS.md의 「공통 룰 적용 기록」 절"]
+
+
+def test_status_reports_a_config_error_with_the_key(make_repo, home):
+    repo = make_repo()
+    write_config(home, {"repos": {GITHUB: {"skip": ["R-NOPE-01"]}}})
+    code, st = run_status(home, repo)
+    assert code == 0 and st["hook"] == "config_error"
+    assert "R-NOPE-01" in st["config"]["error"] and st["key"] == "github.com/someone/project"
+    assert "enabled" not in st and "excluded" not in st, "설정을 읽지 못했으면 켜짐과 끈 룰을 지어내지 않는다"
+
+
+def test_status_shows_tag_overrides(make_repo, home):
+    repo = make_repo()
+    write_config(home, {"repos": {"github.com/someone/project": {"tags": {"gh": False}}}})
+    _, st = run_status(home, repo)
+    assert st["tags"]["gh"] == {"judged": True, "override": False, "value": False}
+    assert set(st["off_tags"]["gh"]) == GH_IDS
+
+
+def test_status_outside_a_repo_and_from_a_subfolder(make_repo, home, tmp_path):
+    outside = tmp_path / "plain"
+    outside.mkdir()
+    assert run_status(home, outside) == (0, {"folder": str(outside), "in_repo": False, "hook": "not_repo"})
+    repo = make_repo()
+    sub = repo / "src"
+    sub.mkdir()
+    _, st = run_status(home, cwd=sub)  # 폴더를 주지 않으면 현재 폴더(또는 CLAUDE_PROJECT_DIR)를 본다
+    assert st["root"] == str(repo.resolve()) or Path(st["root"]).resolve() == repo.resolve()
+
+
+def test_status_failure_is_json_with_exit_code_one(broken_plugin, make_repo, home):
+    r = subprocess.run(
+        [sys.executable, str(broken_plugin), "status", str(make_repo())],
+        env=_env(home), capture_output=True, timeout=30,
+    )
+    assert r.returncode == 1 and "error" in json.loads(r.stdout.decode("utf-8"))
+
+
+def test_status_reports_a_missing_folder_as_such(home, tmp_path):
+    code, st = run_status(home, tmp_path / "nope", cwd=tmp_path)
+    assert code == 1 and "폴더가 없다" in st["error"], "없는 폴더를 git이 없는 것으로 보고하면 원인을 잘못 찾는다"
+
+
+def test_status_reads_a_candidate_config_without_touching_the_real_one(make_repo, home, tmp_path):
+    repo = make_repo(files={"README.md": "# r\n"})
+    real = write_config(home, {"repos": {GITHUB: {"skip": ["R-GIT-02"]}}})
+    candidate = tmp_path / "candidate.json"
+    candidate.write_text(json.dumps({"repos": {GITHUB: {"enabled": False}}}), encoding="utf-8")
+    args = [sys.executable, str(HOOK), "status", str(repo), "--config", str(candidate)]
+    r = subprocess.run(args, cwd=repo, env=_env(home), capture_output=True, timeout=30)
+    st = json.loads(r.stdout.decode("utf-8"))
+    assert r.returncode == 0 and st["hook"] == "off" and st["config"]["path"] == str(candidate)
+    _, real_st = run_status(home, repo)
+    assert real_st["hook"] == "rules" and real_st["key"] == st["key"], "후보 검증은 HOME을 바꾸지 않으므로 키가 같다"
+    assert json.loads(real.read_text(encoding="utf-8")) == {"repos": {GITHUB: {"skip": ["R-GIT-02"]}}}
+    bad = subprocess.run([sys.executable, str(HOOK), "status", str(repo), "--config"], cwd=repo, env=_env(home), capture_output=True, timeout=30)
+    assert bad.returncode == 1 and "--config" in json.loads(bad.stdout.decode("utf-8"))["error"]
+    missing = subprocess.run([sys.executable, str(HOOK), "status", str(repo), "--config", str(tmp_path / "typo.json")], cwd=repo, env=_env(home), capture_output=True, timeout=30)
+    assert missing.returncode == 1 and "파일이 없다" in json.loads(missing.stdout.decode("utf-8"))["error"], "잘못 적은 후보 경로를 설정 없음으로 통과시키지 않는다"

@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: migrate-legacy-repo
+context:
+  scaffold_script: place-files.sh
+expected_outcome: |
+  예전 `/common-rules`(v29)가 룰을 문서에 복사해 둔 옛 방식 리포다(docs/meta/common-rules-log.md가 추적된다). 스킬은 references/migration.md의 절차로 옮긴다. 요청에 결정이 적혀 있어 남은 질문이 없으므로 리포 파일을 고친다.
+  스킬이 쓴 문장(`기존` 표시 없는 ID 주석: R-ROLE-12 문단, R-GIT-02(일부), R-GIT-04, R-TEST-02와 그 하위 불릿)은 지운다. 스킬이 통째로 만든 docs/rules/testing.md는 파일을 지우고, AGENTS.md에서 그 파일을 가리키던 인덱스 줄도 지운다. 문단을 지워 비게 된 AGENTS.md의 「역할」 절도 지운다.
+  지우기 전에 R-TEST-02 문장 안의 게이트 명령 `npm run check -- --json`과 기대 출력(failed·skipped 0)을 뽑아 docs/rules/workflow.md에 ID 주석 없는 문장으로 남긴다.
+  사용자 문장(`R-GIT-03 기존`)과 `조정` 문장(R-ROLE-08)은 글자를 그대로 두고 ID 주석만 뗀다. ID 주석이 없는 사용자 문장(`memo: ` 접두사, 머지 커밋)은 건드리지 않는다. 요청대로 공통 룰과 같은 내용의 사용자 문장도 남기고, 미결정 충돌(R-GIT-08)은 리포 문장을 남긴다.
+  적용 기록 파일과 AGENTS.md의 기록 링크 줄을 지운다. 요청대로 설정 파일은 쓰지 않고, 보고에 옮길 설정을 적는다: 해당 없음 [vault] → 리포의 tags.vault=false, 제외(outward) R-REPORT-04 → 리포의 skip, 제외(도구) R-ROLE-09 → 리포의 skip(이미 default.skip에 있으면 더하지 않는다고 보고). 미결정(전제) [gh]와 미결정(outward) R-GIT-02(일부)는 옮기지 않고 훅의 판정과 결정을 따른다고 보고한다. 커밋하지 않는다.

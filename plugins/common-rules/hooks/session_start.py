@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """공통 룰을 세션에 넣는 훅.
 
-사용: session_start.py always | index | subagent
+사용: session_start.py always | index | subagent | status [폴더] [--config 경로]
 
 - always   SessionStart. 상시 룰 전문을 낸다.
 - index    SessionStart. 헤더, 묶음을 여는 때, 묶음별 룰 목록을 낸다.
 - subagent SubagentStart. 서브에이전트용 짧은 문자열을 낸다.
+- status   훅이 아니다. `/common-rules` 스킬이 상태 보기와 설정에 쓴다. 폴더(없으면 세션을 연 폴더)를
+           훅과 같은 코드로 판정해 JSON으로 낸다. 꺼 둔 리포와 옛 방식 리포에서도 키와 태그를 낸다.
+           --config는 설정 파일 대신 읽을 후보 파일이다. 스킬이 실제 파일을 바꾸기 전에 후보를 검증한다.
+           HOME을 바꿔 검증하면 git이 ~/.gitconfig를 읽지 않아 리포 키가 달라질 수 있다.
 
 표준 라이브러리만 쓰고 Python 3.9 문법으로 쓴다. 훅은 어느 `python3`로 돌지 모르고,
 문법 오류는 "불러오지 못했다"는 안내도 내지 못한 채 조용히 죽기 때문이다.
@@ -343,7 +347,7 @@ def load_config(path: Path, catalog) -> dict:
     """
     # 끊어진 심볼릭 링크는 "파일이 없다"가 아니다. 없다고 보면 꺼 둔 리포에서 룰이 켜진다.
     if not os.path.lexists(str(path)):
-        return {"default": {}, "repos": {}}
+        return {"default": {}, "repos": {}, "written": {}}
     try:
         raw = json.loads(read_text(path), object_pairs_hook=_no_duplicate_keys)
     except (OSError, UnicodeDecodeError) as e:
@@ -363,7 +367,8 @@ def load_config(path: Path, catalog) -> dict:
             raise ConfigError(f"`repos`의 `{written[key]}`와 `{name}`이 같은 리포다")
         written[key] = name
         repos[key] = _check_entry(entry, f"repos.{name}", ("enabled", "skip", "tags"), catalog)
-    return {"default": default, "repos": repos}
+    # written: 정규화한 키 → 파일에 적힌 그대로의 키. 스킬이 기존 항목을 고칠 때 쓴다.
+    return {"default": default, "repos": repos, "written": written}
 
 
 # ---- 판정 ----
@@ -392,8 +397,14 @@ def resolve(cwd: Path, home: Path, catalog) -> dict:
         return {"state": "legacy"}
     tags = judge_tags(key, tracked)
     tags.update(repo.get("tags", {}))
+    skipped, off_tags, excluded = exclusions(catalog, config["default"], repo, tags)
+    return {"state": "ok", "key": key, "skipped": skipped, "off_tags": off_tags, "excluded": excluded}
+
+
+def exclusions(catalog, default, repo, tags):
+    """끈 룰(두 `skip`을 합친 것), 해당 없는 태그의 룰, 둘을 합친 따르지 않는 룰."""
     order = catalog["order"]
-    skipped = sorted(set(config["default"].get("skip", [])) | set(repo.get("skip", [])), key=order.index)
+    skipped = sorted(set(default.get("skip", [])) | set(repo.get("skip", [])), key=order.index)
     off_tags = {}
     for tag in JUDGED_TAGS:
         if not tags[tag]:
@@ -403,7 +414,71 @@ def resolve(cwd: Path, home: Path, catalog) -> dict:
     excluded = set(skipped)
     for ids in off_tags.values():
         excluded.update(ids)
-    return {"state": "ok", "key": key, "skipped": skipped, "off_tags": off_tags, "excluded": excluded}
+    return skipped, off_tags, excluded
+
+
+def status(cwd: Path, home: Path, config_override: Path | None = None) -> dict:
+    """스킬의 상태 보기. 훅과 같은 함수로 판정하되 중간에 끝내지 않고 아는 것을 모두 돌려준다.
+
+    hook: 이 폴더에서 세션을 열면 훅이 무엇을 하는가. rules(룰을 넣는다) · off(꺼 둔 리포) ·
+    legacy(옛 방식 안내만) · config_error(설정 오류 안내만) · not_repo(아무것도 내지 않는다)
+    """
+    out = {"folder": str(cwd), "in_repo": inside_work_tree(cwd)}
+    if not out["in_repo"]:
+        out["hook"] = "not_repo"
+        return out
+    catalog = load_catalog()
+    order = catalog["order"]
+    path = config_override if config_override is not None else config_path(home)
+    out.update(version=catalog["version"], plugin_version=catalog["plugin_version"], rules_dir=str(RULES_DIR))
+    ok, top_out, _ = git(["rev-parse", "--show-toplevel"], cwd)
+    if not ok or not top_out.strip():
+        raise RuntimeError("리포 루트를 구하지 못했다(git rev-parse --show-toplevel 실패)")
+    top = Path(top_out.strip())
+    key = repo_key(cwd)
+    tracked = tracked_doc_files(top)
+    out.update(root=str(top), key=key)
+    config_info = {"path": str(path), "exists": os.path.lexists(str(path)), "error": None, "entry_key": None}
+    out["config"] = config_info
+    try:
+        config = load_config(path, catalog)
+    except ConfigError as e:
+        config_info["error"] = str(e)
+        config = None
+    evidence = [p for p in tracked if p.startswith("docs/") and p.rsplit("/", 1)[-1] == LOG_FILE]
+    for name in ENTRY_FILES:
+        if name in tracked:
+            text = (top / name).read_text(encoding="utf-8", errors="replace") if (top / name).is_file() else ""
+            if LOG_SECTION.search(text):
+                evidence.append(f"{name}의 「공통 룰 적용 기록」 절")
+            break
+    out["legacy"] = is_legacy_repo(top, tracked)
+    out["legacy_evidence"] = evidence
+    if out["legacy"] != bool(evidence):  # 훅의 판정과 근거 목록이 따로 계산되므로 어긋나면 알린다
+        raise RuntimeError("옛 방식 판정과 근거 목록이 어긋난다")
+    judged = judge_tags(key, tracked)
+    repo = {}
+    if config is not None:
+        repo = config["repos"].get(key, {})
+        config_info["entry_key"] = config["written"].get(key)
+        if "enabled" in repo:
+            out["enabled"], out["enabled_from"] = repo["enabled"], "repo"
+        elif "enabled" in config["default"]:
+            out["enabled"], out["enabled_from"] = config["default"]["enabled"], "default"
+        else:
+            out["enabled"], out["enabled_from"] = True, "built_in"
+    overrides = repo.get("tags", {})
+    tags = {t: overrides.get(t, judged[t]) for t in JUDGED_TAGS}
+    out["tags"] = {t: {"judged": judged[t], "override": overrides.get(t), "value": tags[t]} for t in JUDGED_TAGS}
+    if config is None:
+        out["hook"] = "config_error"
+        return out
+    skipped, off_tags, excluded = exclusions(catalog, config["default"], repo, tags)
+    out["skip"] = {"default": config["default"].get("skip", []), "repo": repo.get("skip", [])}
+    out["off_tags"] = off_tags
+    out["excluded"] = sorted(excluded, key=order.index)
+    out["hook"] = "off" if not out["enabled"] else "legacy" if out["legacy"] else "rules"
+    return out
 
 
 # ---- 출력 ----
@@ -544,8 +619,37 @@ FAILURE = {
 }
 
 
+def main_status(argv) -> int:
+    """훅이 아니므로 훅 출력 꼴을 따르지 않는다. 실패하면 오류를 JSON으로 내고 종료 코드 1."""
+    try:
+        args, config_override = list(argv[2:]), None
+        if "--config" in args:
+            i = args.index("--config")
+            if i + 1 >= len(args):
+                raise ValueError("--config 뒤에 경로가 없다")
+            config_override = Path(os.path.abspath(args[i + 1]))
+            if not config_override.is_file():
+                # 없는 후보를 "설정 파일 없음"으로 읽으면 잘못 적은 경로가 무엇이든 통과시킨다
+                raise ValueError(f"--config 파일이 없다: {config_override}")
+            del args[i : i + 2]
+        if len(args) > 1:
+            raise ValueError(f"인자가 너무 많다: {args}")
+        cwd = Path(os.path.abspath(args[0])) if args else session_dir()
+        if not cwd.is_dir():
+            # 없는 폴더에서 git을 부르면 "git이 없다"로 잘못 보고된다
+            raise ValueError(f"폴더가 없다: {cwd}")
+        result, code = status(cwd, Path.home(), config_override), 0
+    except Exception as e:
+        result, code = {"error": " ".join(f"{type(e).__name__}: {e}".split())}, 1
+    sys.stdout.buffer.write(json.dumps(result, ensure_ascii=False, indent=2).encode("utf-8", errors="replace"))
+    sys.stdout.buffer.write(b"\n")
+    return code
+
+
 def main(argv) -> int:
     mode = argv[1] if len(argv) > 1 else ""
+    if mode == "status":
+        return main_status(argv)
     try:
         if mode not in EVENTS:
             raise ValueError(f"모르는 실행 인자 {mode!r}")
