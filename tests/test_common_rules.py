@@ -710,3 +710,18 @@ def test_child_issue_is_linked_as_sub_issue():
     assert "스스로 찾은 후속 이슈(R-ROLE-13)는 그때 이끌던 이슈가 부모다" in rule
     assert "닫는 기준은 바뀌지 않는다" in rule
     assert "열린 자식이 없으면 부모도 닫고" in rule, "나눈 부모는 이끄는 세션이 없어 닫을 주체가 없다"
+
+
+def test_issue_dependencies_are_checked_and_linked_on_creation():
+    """사용자 요청(2026-12-27): 이슈를 만들 때 선후관계를 확인하고 GitHub 이슈 관계로 건다."""
+    rule = RULE_SENTENCES["R-ISSUE-11"]
+    assert "`--blocked-by <앞 이슈 번호>`" in rule and "`--blocking <뒤 이슈 번호>`" in rule
+    assert "`gh issue edit <뒤 이슈 번호> --add-blocked-by <앞 이슈 번호>`" in rule, "만든 뒤에 알게 된 선후관계를 걸 방법이 없다"
+    assert "--json blockedBy,blocking" in rule, "건 뒤 확인하는 명령이 사라졌다"
+    assert "`선후관계: 없음`" in rule, "없을 때 적지 않으면 확인하지 않은 이슈와 구별할 수 없다"
+    assert "main에 넣을 순서만 있는 이슈는 선후관계로 걸지 않고" in rule, "R-ROLE-13의 두 갈래 가운데 어느 쪽에 거는지가 사라졌다"
+    assert "R-ROLE-13의 코멘트가 없는 이슈는 세션을 띄우지 않고 사용자에게 알린다" in rule, (
+        "blocking 관계만 보고 띄우면 스스로 찾은 이슈의 세션이 지시 없이 뜬다"
+    )
+    assert "새 이슈가 스스로 찾은 이슈면 이미 있던 이슈의 상태·본문·코멘트를 건드리지 않고 관계도 걸지 않는다" in rule
+    assert "결과에서 자기 이슈 번호는 빼고 보고" in rule, "닫기 전에는 자기 이슈가 열린 앞 이슈로 나와 세션을 띄울 수 없다"
