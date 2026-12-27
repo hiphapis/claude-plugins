@@ -725,3 +725,15 @@ def test_issue_dependencies_are_checked_and_linked_on_creation():
     )
     assert "새 이슈가 스스로 찾은 이슈면 이미 있던 이슈의 상태·본문·코멘트를 건드리지 않고 관계도 걸지 않는다" in rule
     assert "결과에서 자기 이슈 번호는 빼고 보고" in rule, "닫기 전에는 자기 이슈가 열린 앞 이슈로 나와 세션을 띄울 수 없다"
+
+
+def test_evidence_folder_is_deleted_before_teardown_audit():
+    """v35: 증거 폴더를 남기면 teardown 감사가 🟡로 멈추고, 넓게 지우면 남의 파일이 사라진다."""
+    rule = RULE_SENTENCES["R-TEST-13"]
+    assert "`mktemp -d " in rule, "작업마다 새 폴더가 아니면 통째로 지울 수 없다"
+    assert "폴더의 절대 경로를 `worker_done`에 적는다" in rule
+    assert "코멘트를 적기 전에 도는 감사에서는 지우지 않는다" in rule, "요약을 적기 전에 증거가 사라진다"
+    assert "다른 작업의 스펙이나 메시지에 넘겼으면 그 작업이 끝난 뒤에 지운다" in rule
+    assert "보여 줄 파일이 있는지 먼저 정한다" in rule, "완료 보고가 없는 파일을 가리키게 된다"
+    assert "감사를 통과시키려고 폴더를 지우지 않는다" in rule
+    assert "와일드카드나 이름 추측으로 지우지 않는다" in rule
