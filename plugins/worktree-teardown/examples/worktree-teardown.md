@@ -42,6 +42,11 @@ Follow `docs/dev/task-lifecycle.md` § "Finishing a task".
 
 - `assets/generated/`
 
+## Temp locations
+
+- look in: `~/review-evidence/`
+- ignore: `shared-fixtures*`
+
 ## Agent deletion
 
 allowed — `orca worktree rm` only (with the §6 flags, incl. `--delete-branch`)

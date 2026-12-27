@@ -10,6 +10,8 @@ Deleting a worktree rarely loses *commits* — git refuses to remove a dirty wor
 2. **Skipped wrap-up** — the issue is still `in progress`, the tool's workspace status was never updated, docs were never touched.
 3. **Records that disagree with reality** — notes say "unmerged" when it was merged (or the reverse, and someone re-implements it).
 
+One thing works the other way round: **temp files the work left outside the worktree** (`/tmp`, `$TMPDIR`, agent scratch space). Deleting the worktree doesn't lose them; it orphans them, because afterwards nothing says whose they were. The audit is the last moment they can be traced (§3.8).
+
 **Don't assume what the delete command does.** Whether it deletes the branch or uses `--force` varies by tool and UI. If commits are unpushed or unmerged, it is BLOCKED regardless.
 
 Orca specifics: newer hosts keep the local branch on `orca worktree rm`. `--delete-branch` attempts a **safe** deletion — Orca deletes the branch only if it can prove it is merged, and keeps it otherwise (a squash or cherry-pick merge may not be provable). Older hosts ignore `--delete-branch`, keep their own branch policy and print a warning. So the branch's fate is confirmed only by checking afterwards (§7.1), never by the command alone.
@@ -53,7 +55,7 @@ Run **every** git command as `git -C <worktree-path>`, even for the current work
 
 ## 3. Audit items
 
-10 mechanical items (decided by command output) and 1 judgment item. Item 10 has one judgment step (extraction), then is mechanical. **Judgment items never auto-assign BLOCKED.**
+11 mechanical items (decided by command output) and 1 judgment item. Item 10 has one judgment step (extraction), then is mechanical. **Judgment items never auto-assign BLOCKED.**
 
 | # | Item | How | BLOCKED when |
 | --- | --- | --- | --- |
@@ -68,6 +70,7 @@ Run **every** git command as `git -C <worktree-path>`, even for the current work
 | 9 | Child worktrees | Orca `childWorktreeIds` | Not empty |
 | 10 | Canonical-doc drift | §3.6 | A fact this work removed survives in a canonical path |
 | 11 | Record consistency | §3.7 (judgment) | never |
+| 12 | Temp files left outside the worktree | §3.8 | — (🟡 at most: leftovers, not a loss) |
 
 Item 2: entries matching the §3.4 **skip** class (e.g. a tool-state `.omc/state/` that isn't gitignored yet) fold into one ✓ line with a suggestion to add them to `.gitignore` — they're regenerable, not a loss. Everything else is 🔴.
 
@@ -230,6 +233,34 @@ Grep the project's record files (from the policy layer; defaults: any status/roa
 - Branch/issue keys alone catch only half: a note can state a now-false command without mentioning any branch.
 - **Both directions**: records lagging reality, and work that exists nowhere in the records.
 
+### 3.8 Temp files left outside the worktree (item 12)
+
+Items 2 and 6 cover files *inside* the worktree. This item covers what the work left elsewhere: review folders, evidence screenshots, gate logs, scratch space.
+
+```bash
+python3 <skill-dir>/scripts/temp_leftovers.py <wt>
+```
+
+Read-only. It matches the entries of the temp directories against the local Claude and Codex session logs, and checks which other live worktrees and projects name the same entries. Add `--root <dir>` / `--ignore <glob>` for each entry in the project's `## Temp locations`. **Run it before listing any temp directory yourself** — a listing puts every name into the session log that the script reads.
+
+| Class | Meaning | Verdict |
+| --- | --- | --- |
+| `OWNED` | This worktree's sessions used it, no other live directory's session names it, and no process of yours has it open | 🟡 Look inside, then report size, a one-line summary of the contents, and `rm -rf '<path>'` for the human |
+| `SHARED`, evidence includes `linked:` | Another live worktree uses it | ✓ One line, no `rm`. It is settled when the last of those worktrees is audited |
+| `SHARED`, only `main:` / `other:` | Main or another project names it, and neither will ever be torn down | 🟡 Report who names it. No `rm` until the human confirms they are done with it |
+| `BUSY` | A running process has it open | 🟡 Name the process. No `rm`; stop it first, then re-audit |
+| `NAME` | Weak evidence: a name match, an ambiguous mention, or a mention after an earlier audit | 🟡 Look inside to confirm whose it is. No `rm` until the human confirms |
+| `HARNESS` | Scratch space the agent tool made for these sessions | ✓ One line with the total size. Total of 100 MB or more → 🟡 with the `rm`, to run after those sessions end. A `SHARED` path under `claude-<uid>/` counts here too, but never gets an `rm` |
+| `# left out, older than the worktree` / `# left out by an ignore pattern` | These sessions used it, but it predates the worktree or belongs to a shared tool | 🟡 for the first, a mention for the second. No `rm` |
+| No rows, no `left out` line, sessions found | — | ✓ |
+| No rows, `claude=0 codex=0` | No session logs: only names could be matched | N/A, and say so |
+| Exit code ≠ 0, `python3` missing, or an `UNVERIFIED` line | The check didn't (fully) run | 🟡 with the message. No `rm` for `OWNED` until the human confirms |
+
+- **Used is not created**, and other tools leave no session log. That is why every row is a candidate, and why you look inside before proposing `rm`. If the script says a live worktree has no session logs, mention it next to any `OWNED` row.
+- **It may be the only copy.** For evidence or generated media, offer a copy into main (or attaching it to the issue) before the `rm`.
+- **Never run the `rm` yourself**, §7.1 included. That permission covers the worktree, not files outside it.
+- **On re-audit** (step 6), only check whether the paths already reported still exist. Don't rescan: this audit's own report now names them.
+
 ## 4. Report format
 
 Every finding has three parts: **what is lost → where it is → one-line fix.** Executable, not prose. The count in parentheses is **findings, not items**.
@@ -247,24 +278,26 @@ Every finding has three parts: **what is lost → where it is → one-line fix.*
 4. 3 canonical docs still state removed fact 'Node 18' (9 history records excluded)
    → README.md:14 · docs/setup.md:22 · AGENTS.md:40
 
-🟡 Check (1)
+🟡 Check (2)
 5. .~lock.Q3-report.docx# — open in LibreOffice
    → close the app and re-audit
+6. Temp files left outside: /tmp/issue128-review 53MB (31 screenshots, 2 logs) — untraceable once the worktree is gone
+   → rm -rf '/tmp/issue128-review'   (you run it; tell me first if any screenshot should be kept)
 
 ✓ OK (5): no uncommitted · no untracked · merged · no stash · regenerable assets skipped
 N/A (1): Orca status (worktree not Orca-managed)
 
-→ Handle 2·3·4 now? (5 is your call)
+→ Handle 2·3·4 now? (5·6 are your call)
 ```
 
 ## 5. Flow detail
 
 1. **Resolve target** (§1). Main worktree → stop
-2. **Collect mechanical items** 1–10 (item 10 after its extraction step). Parallel
+2. **Collect mechanical items** 1–10 and 12 (item 10 after its extraction step). Parallel
 3. **Evaluate judgment item** 11
 4. **Report + approval** — batch everything fixable into one question
 5. **Approved wrap-up** — issue comment/labels/title, Orca status, docs, record updates, asset copies. **Copy, never move or delete**
-6. **Re-audit** mechanical items
+6. **Re-audit** mechanical items (item 12: existence only, §3.8)
 7. **End** (§6)
 
 Choosing "merge" in §3.2 does **not** hand off at step 4. Step 5 is the only step that turns findings into fixes; exiting early skips step 5, step 6 and the SAFE gate, and every 🟡 already reported is silently dropped. Merge is the most common exit path, so this hole sits on the default path.
@@ -284,7 +317,7 @@ Choosing "merge" in §3.2 does **not** hand off at step 4. Step 5 is the only st
 1. Never delete the worktree. Present the command only — the single exception is §7.1.
 2. Never commit uncommitted changes on the human's behalf.
 3. Never merge, rebase or push. Present push commands only.
-4. Never delete or move files. Preserve by **copying**.
+4. Never delete or move files, inside the worktree or out (temp leftovers included — present the `rm`). Preserve by **copying**.
 5. Never close an issue without approval. Never run a `not planned` close even with approval — present it.
 6. Never report a failed check as OK.
 

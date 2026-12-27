@@ -56,3 +56,15 @@ def test_agent_deletion_exception_is_wired():
     assert "| `DELETED` |" in AUDIT
     assert "§7.1" in AUDIT.split("## 7. Safety contract", 1)[1].split("\n", 3)[2]
     assert "§7.1" in skill and "`DELETED`" in skill
+
+
+def test_temp_leftovers_check_is_wired():
+    """임시파일 점검: 규칙·설정·스크립트의 이름이 어긋나면 점검이 조용히 빠진다."""
+    section = AUDIT.split("### 3.8 ", 1)[1].split("\n## ", 1)[0]
+    script = read(SKILL_DIR / "scripts" / "temp_leftovers.py")
+    config = read(SKILL_DIR / "references" / "project-config.md")
+    assert "scripts/temp_leftovers.py" in section
+    assert "scripts/temp_leftovers.py" in read(SKILL_DIR / "SKILL.md")
+    assert "`## Temp locations`" in section and "`## Temp locations`" in config
+    for word in ("OWNED", "SHARED", "BUSY", "NAME", "HARNESS", "UNVERIFIED", "linked:", "main:", "other:", "--root", "--ignore"):
+        assert word in section and word.rstrip(":") in script, word
