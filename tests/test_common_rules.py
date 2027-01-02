@@ -371,6 +371,17 @@ def test_review_subagent_model_is_pinned_in_one_place():
         assert "R-ROLE-04의 서브에이전트 설정" in text, f"{rid}가 R-ROLE-04의 설정을 가리키지 않는다"
 
 
+def test_models_are_versionless_aliases():
+    """버전이 든 ID를 적으면 새 모델이 나올 때마다 카탈로그와 적용한 리포를 모두 고쳐야 한다(v37)."""
+    role04 = RULE_SENTENCES["R-ROLE-04"]
+    models = re.findall(r"--model ([\w.-]+)", role04)
+    assert models and set(models) <= {"sonnet", "opus", "fable"}, f"별칭이 아닌 모델: {models}"
+    assert "권장 현재값은 `fable`이다" in role04
+    for name in ("README.md", "README.ko.md"):
+        text = read(SKILL_DIR.parents[1] / name)
+        assert not re.search(r"claude-(?:sonnet|opus|fable|haiku)-\d", text), f"{name}에 버전이 든 모델 ID가 있다"
+
+
 def test_noop_eval_case_records_current_version():
     """'현재 버전에서 다시 실행하면 바꿀 것이 없다'를 보는 케이스는 적용 기록이 현재 버전이어야 성립한다."""
     record = read(EVALS_DIR / "reapply-current-version-noop" / "files" / "AGENTS.md")
